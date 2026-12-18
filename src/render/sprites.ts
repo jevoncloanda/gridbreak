@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 
 import { CHARGE_TELEGRAPH, SPAWN_TELEGRAPH } from '../engine/data/enemies';
-import type { Enemy, EnemyId, Gem, Player, Projectile, Tier, Weapon, WeaponId } from '../engine/types';
+import type { Barrel, Enemy, EnemyId, Gem, Pickup, Player, Projectile, Tier, Weapon, WeaponId } from '../engine/types';
 import type { Sprite } from './assets';
 
 type Context = CanvasRenderingContext2D;
@@ -634,5 +634,123 @@ export function drawProjectile(ctx: Context, shot: Projectile): void {
   ctx.lineWidth = 1.2;
   ctx.strokeStyle = 'rgba(30, 24, 16, 0.75)';
   ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draws an interior pickup with a pulsing ground ring and distinct procedural tactical icon
+ * (no shadowBlur, zero per-frame allocations).
+ */
+export function drawPickup(ctx: Context, item: Pickup, time: number): void {
+  const pulse = 0.5 + 0.5 * Math.sin(time * 5.2 + item.id);
+  const lift = Math.sin(time * 3.6 + item.id) * 1.4;
+  const ringColor = item.kind === 'medkit' ? '#4ade80'
+    : item.kind === 'overclock' ? '#38bdf8'
+    : item.kind === 'supply_crate' ? '#fbbf24'
+    : '#f59e0b';
+  ctx.save();
+  ctx.translate(item.x, item.y);
+  // Pulsing ground ring
+  ring(ctx, 0, 0, item.radius + 3 + pulse * 3.5);
+  ctx.fillStyle = item.kind === 'medkit' ? 'rgba(74, 222, 128, 0.14)'
+    : item.kind === 'overclock' ? 'rgba(56, 189, 248, 0.14)'
+    : 'rgba(251, 191, 36, 0.15)';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = ringColor;
+  ctx.globalAlpha = 0.55 + pulse * 0.4;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Contact shadow
+  ctx.beginPath();
+  ctx.ellipse(1.5, 4, 10, 5.5, 0, 0, TAU);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+  ctx.fill();
+
+  ctx.translate(0, lift - 1);
+  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = '#12161b';
+  switch (item.kind) {
+    case 'medkit':
+      ctx.fillStyle = '#eef2f1';
+      ctx.fillRect(-10, -8, 20, 16);
+      ctx.strokeRect(-10, -8, 20, 16);
+      ctx.fillStyle = '#16a34a';
+      ctx.fillRect(-2.5, -5.5, 5, 11);
+      ctx.fillRect(-5.5, -2.5, 11, 5);
+      break;
+    case 'overclock':
+      ctx.fillStyle = '#152536';
+      ring(ctx, 0, 0, 9.5);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(1.5, -6.5); ctx.lineTo(-4.5, 1); ctx.lineTo(-0.5, 1);
+      ctx.lineTo(-1.5, 6.5); ctx.lineTo(4.5, -1); ctx.lineTo(0.5, -1);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    case 'salvage_cache':
+      ctx.fillStyle = '#5c4b2c';
+      ctx.fillRect(-10, -7.5, 20, 15);
+      ctx.strokeRect(-10, -7.5, 20, 15);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(-10, -2, 20, 4);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(-3, -3.5, 6, 7);
+      break;
+    case 'supply_crate':
+      ctx.fillStyle = '#4e5d3a';
+      ctx.fillRect(-11, -9, 22, 18);
+      ctx.strokeRect(-11, -9, 22, 18);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(-11, -2.5, 22, 5);
+      ctx.fillRect(-2.5, -9, 5, 18);
+      ctx.fillStyle = '#16a34a';
+      ring(ctx, 0, 0, 3.2);
+      ctx.fill();
+      break;
+  }
+  ctx.restore();
+}
+
+/** Draws a shootable red fuel barrel with a bright warning pulse while its fuse is burning. */
+export function drawBarrel(ctx: Context, barrel: Barrel, time: number): void {
+  if (barrel.exploded) return;
+  const priming = barrel.hp <= 0 && barrel.fuse > 0;
+  ctx.save();
+  ctx.translate(barrel.x, barrel.y);
+  // Contact shadow
+  ctx.beginPath();
+  ctx.ellipse(3, 5, barrel.radius * 1.05, barrel.radius * 0.85, 0, 0, TAU);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+  ctx.fill();
+
+  if (priming) {
+    const flash = Math.sin(time * 55) > 0;
+    ring(ctx, 0, 0, barrel.radius + 12);
+    ctx.fillStyle = flash ? 'rgba(255, 86, 60, 0.32)' : 'rgba(255, 210, 80, 0.22)';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = flash ? '#ff4d3d' : '#ffe170';
+    ctx.stroke();
+  }
+
+  ring(ctx, 0, 0, barrel.radius);
+  ctx.fillStyle = priming ? (Math.sin(time * 55) > 0 ? '#ffffff' : '#ff5630') : '#c2362a';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#1a1414';
+  ctx.stroke();
+
+  // Hazard band & top bung cap
+  ring(ctx, 0, 0, barrel.radius * 0.66);
+  ctx.strokeStyle = priming ? '#ffe170' : '#f0b844';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+  ctx.fillStyle = '#241d1d';
+  ring(ctx, 4.5, -3.5, 2.4);
+  ctx.fill();
   ctx.restore();
 }

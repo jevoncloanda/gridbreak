@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { runBot } from '../bot';
-import { tickCombat } from '../combat';
+import { BARREL_FUSE, tickCombat } from '../combat';
 import { ENEMIES } from '../data/enemies';
 import { COVER_WALL_GAP, DOOR_MIN, WALL_THICKNESS, type Rect } from '../data/structures';
-import { createGame, FIXED_DT, step } from '../sim';
+import { leaveShop, openShop } from '../shop';
+import { createGame, FIXED_DT, OVERCLOCK_DURATION, step } from '../sim';
 import type { Enemy, GameState } from '../types';
-import { blocked, cullStragglers, DEFAULT_VIEW, lineBlocked, navWalkable, pathCells, spawnPoint, STRAND_TIME, worldOf } from '../world';
+import {
+  BARREL_HP, blocked, cullStragglers, DEFAULT_VIEW, landmarkAt, lineBlocked, MAX_WAVE_BARRELS, MAX_WAVE_PICKUPS,
+  navWalkable, pathCells, spawnPoint, STRAND_TIME, worldOf,
+} from '../world';
 import { CELL, CELL_CACHE_LIMIT, rectGap, START_CLEARANCE, World, type Cell, type Structure } from '../worldgen';
 
 const BOSS_WIDTH = ENEMIES.apex.radius * 2;
 const still = { move: { x: 0, y: 0 } };
-const BUILDINGS = new Set(['house', 'garage', 'apartment', 'store', 'shack', 'lhouse']);
+const BUILDINGS = new Set(['house', 'clinic', 'precinct', 'warehouse', 'garage', 'apartment', 'store', 'shack', 'lhouse']);
 
 function sample(world: World, radius: number): Cell[] {
   const cells: Cell[] = [];
@@ -304,4 +308,110 @@ describe('navigation', () => {
     expect(samples).toBeGreaterThan(5);
     expect(near / samples).toBeGreaterThan(0.8);
   }, 30_000);
+});
+
+describe('Phase 12 landmarks, interior pickups, and explosive barrels', () => {
+  it('generates all four upgraded landmarks (House, Clinic, Precinct, Warehouse) with valid labels and reachable rooms', () => {
+    const world = new World(7);
+    const cells = sample(world, 6);
+    const structures = cells.flatMap(c => c.structures);
+    for (const [kind, label] of [['house', 'HOUSE'], ['clinic', 'CLINIC'], ['precinct', 'PRECINCT'], ['warehouse', 'WAREHOUSE']] as const) {
+      const found = structures.find(s => s.kind === kind);
+      expect(found, `missing ${kind} landmark`).toBeDefined();
+      expect(found!.landmarkLabel).toBe(label);
+      expect(found!.rooms.length).toBeGreaterThanOrEqual(2);
+      // Every room has at least one walkable interior point.
+      for (const room of found!.rooms) {
+        const r = room.rect;
+        let hasWalkable = false;
+        for (let y = r.y0 + 40; y < r.y1 - 40 && !hasWalkable; y += 40) {
+          for (let x = r.x0 + 40; x < r.x1 - 40 && !hasWalkable; x += 40) {
+            if (navWalkable(world, x, y)) hasWalkable = true;
+          }
+        }
+        expect(hasWalkable, `${kind} room ${room.name} unreachable`).toBe(true);
+      }
+    }
+  });
+
+  it('spawns interior pickups inside actual rooms on reachable ground and resets cleanly per wave', () => {
+    const s = createGame(19, 999);
+    const world = worldOf(s);
+    expect(s.pickups.length).toBeGreaterThan(0);
+    expect(s.pickups.length).toBeLessThanOrEqual(MAX_WAVE_PICKUPS);
+    expect(s.barrels.length).toBeLessThanOrEqual(MAX_WAVE_BARRELS);
+    for (const p of s.pickups) {
+      expect(blocked(world, p.x, p.y, p.radius, true)).toBe(false);
+      expect(navWalkable(world, p.x, p.y)).toBe(true);
+      expect(landmarkAt(s, p.x, p.y)).toBeDefined();
+    }
+    for (const b of s.barrels) {
+      expect(blocked(world, b.x, b.y, b.radius, true)).toBe(false);
+      expect(navWalkable(world, b.x, b.y)).toBe(true);
+      expect(b.hp).toBe(BARREL_HP);
+    }
+    // Wave rollover clears and respawns bounded pickups and barrels deterministically.
+    openShop(s);
+    expect(leaveShop(s)).toBe(true);
+    expect(s.wave).toBe(2);
+    expect(s.pickups.length).toBeGreaterThan(0);
+    expect(s.pickups.length).toBeLessThanOrEqual(MAX_WAVE_PICKUPS);
+    expect(s.barrels.length).toBeLessThanOrEqual(MAX_WAVE_BARRELS);
+  });
+
+  it('applies Medkit heal, Overclock refresh/expiry without stacking, and Salvage Cache payout deterministically', () => {
+    const s = quiet(12);
+    s.player.stats.maxHp = 100;
+    s.player.hp = 50;
+    s.player.scrap = 10;
+    s.pickups = [
+      { id: 901, kind: 'medkit', x: s.player.x, y: s.player.y, radius: 13 },
+      { id: 902, kind: 'overclock', x: s.player.x + 1, y: s.player.y, radius: 13 },
+      { id: 903, kind: 'salvage_cache', x: s.player.x + 2, y: s.player.y, radius: 13 },
+    ];
+    step(s, still, FIXED_DT);
+    expect(s.pickups).toHaveLength(0);
+    expect(s.player.hp).toBe(75); // 25% of 100
+    expect(s.player.overclockTime).toBeCloseTo(OVERCLOCK_DURATION - FIXED_DT, 4);
+    expect(s.player.scrap).toBe(10 + Math.round(3 + s.wave * 0.6));
+
+    // Picking up another Overclock refreshes to OVERCLOCK_DURATION rather than stacking past it.
+    for (let i = 0; i < 60; i++) step(s, still, FIXED_DT);
+    expect(s.player.overclockTime).toBeLessThan(OVERCLOCK_DURATION - 0.5);
+    s.pickups.push({ id: 904, kind: 'overclock', x: s.player.x, y: s.player.y, radius: 13 });
+    step(s, still, FIXED_DT);
+    expect(s.player.overclockTime).toBeLessThanOrEqual(OVERCLOCK_DURATION);
+    expect(s.player.overclockTime).toBeGreaterThan(OVERCLOCK_DURATION - 0.1);
+
+    // Expires cleanly to 0.
+    for (let i = 0; i < Math.ceil((OVERCLOCK_DURATION + 0.5) / FIXED_DT); i++) step(s, still, FIXED_DT);
+    expect(s.player.overclockTime).toBe(0);
+  });
+
+  it('detonates shot explosive barrels after fuse, damaging nearby enemies, and resets on wave rollover', () => {
+    const s = quiet(15);
+    s.events = [];
+    const bx = s.player.x + 120, by = s.player.y;
+    s.barrels = [{ id: 801, x: bx, y: by, radius: 14, hp: BARREL_HP, maxHp: BARREL_HP, fuse: 0, exploded: false }];
+    const target = enemy(s, 'brute', bx + 45, by);
+    target.hp = 500;
+    s.projectiles.push({
+      x: bx - 25, y: by, radius: 4, velocity: { x: 600, y: 0 },
+      damage: 30, life: 1, pierce: 0, slow: 0, hostile: false, hit: [],
+    });
+    // First tick hits barrel and primes fuse.
+    step(s, still, FIXED_DT);
+    expect(s.barrels).toHaveLength(1);
+    expect(s.barrels[0].hp).toBe(0);
+    expect(s.barrels[0].fuse).toBeGreaterThan(0);
+    // Advance past fuse duration to detonate.
+    let boomed = false;
+    for (let i = 0; i < Math.ceil((BARREL_FUSE + 0.05) / FIXED_DT); i++) {
+      step(s, still, FIXED_DT);
+      if (s.events.some(ev => ev.type === 'barrel_boom')) boomed = true;
+    }
+    expect(boomed).toBe(true);
+    expect(s.barrels).toHaveLength(0);
+    expect(target.hp).toBeLessThan(500);
+  });
 });

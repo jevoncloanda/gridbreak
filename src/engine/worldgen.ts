@@ -32,6 +32,7 @@ export interface Road { ax: number; ay: number; bx: number; by: number; width: n
 export interface Structure {
   kind: TemplateKind;
   name: string;
+  landmarkLabel?: string;
   bounds: Rect;
   orientation: Orientation;
   walls: Rect[];
@@ -116,7 +117,8 @@ function build(t: Template, o: Orientation, ox: number, oy: number): Structure {
   const [w, h] = orientedSize(t, o);
   const pad = t.walls.length ? half : 0;
   return {
-    kind: t.kind, name: t.name, orientation: o, ground: t.ground,
+    kind: t.kind, name: t.name, landmarkLabel: t.landmarkLabel ?? (t.rooms.length ? t.name.toUpperCase() : undefined),
+    orientation: o, ground: t.ground,
     bounds: { x0: ox - pad, y0: oy - pad, x1: ox + w + pad, y1: oy + h + pad },
     walls, doors,
     rooms: t.rooms.map(r => ({ rect: box(r.box), floor: r.floor, name: r.name })),
@@ -126,8 +128,9 @@ function build(t: Template, o: Orientation, ox: number, oy: number): Structure {
 }
 
 const SITE_WEIGHTS: readonly [TemplateKind | 'clearing', number][] = [
-  ['house', 12], ['lhouse', 12], ['garage', 10], ['apartment', 10], ['store', 10], ['shack', 11],
-  ['yard', 10], ['park', 9], ['parking', 9], ['clearing', 5],
+  ['house', 11], ['clinic', 11], ['precinct', 11], ['warehouse', 11],
+  ['lhouse', 8], ['garage', 7], ['apartment', 7], ['store', 7], ['shack', 8],
+  ['yard', 8], ['park', 7], ['parking', 7], ['clearing', 4],
 ];
 const SECOND_SITES: readonly TemplateKind[] = ['shack', 'yard', 'park', 'parking', 'shack'];
 const TOTAL_WEIGHT = SITE_WEIGHTS.reduce((sum, [, w]) => sum + w, 0);
@@ -252,8 +255,8 @@ export class World {
       return false;
     };
 
-    // The start cell always gets a building nearby, so the first view isn't empty.
-    const first = isStart ? (['store', 'house', 'garage', 'lhouse'] as const)[Math.floor(rand() * 4)] : pickSite(rand());
+    // The start cell always gets one of the four signature landmarks nearby, so the first view isn't empty.
+    const first = isStart ? (['house', 'clinic', 'precinct', 'warehouse'] as const)[Math.floor(rand() * 4)] : pickSite(rand());
     if (first !== 'clearing' && !place(first)) place(SECOND_SITES[Math.floor(rand() * SECOND_SITES.length)]);
     if (rand() < 0.55 || isStart) place(SECOND_SITES[Math.floor(rand() * SECOND_SITES.length)]);
 

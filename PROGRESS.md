@@ -246,3 +246,39 @@ Verification: typecheck, 18 Vitest tests, the production build, and both Playwri
 - **Verification:** `npx tsc --noEmit`, 64 Vitest tests across 11 files (`sim.test.ts` 4942 ms standalone; 50-run balance unchanged: average wave 9.66, Wave 10 wins 30/50, past Wave 3 50/50), and `npm run build` passed. Playwright tests updated in `playwright.config.ts` and `e2e/smoke.spec.ts` (unverified in cloud sandbox due to missing Chromium binary; verify on preview URL).
 - **dist/:** 39 files, 196,377 bytes (191.8 KiB), with a 114.23 kB JS bundle and a 24.16 kB CSS bundle.
 
+- Phase 12: upgraded multi-room cutaway landmarks (House, Clinic, Precinct, Warehouse), deterministic interior pickups, shootable explosive barrels, HUD Overclock/zone badges, radar pickup dots, touch Dash edge-margin ergonomics, and Cloudflare PR preview config.
+
+## Phase 12
+
+- **Multi-room landmarks** (`src/engine/data/structures.ts`, `src/engine/worldgen.ts`, `src/render/world-art.ts`, `src/ui/hud.ts`):
+  - Upgraded the procedural world's signature landmarks (guaranteed near the start cell and weighted across macro cells), preserving all `DOOR_MIN >= 180` and `COVER_WALL_GAP >= 90` invariants:
+
+| Landmark | Size | Rooms | Floor Palette & Signature Decor | Pickup Bias |
+|---|---|---|---|---|
+| `HOUSE` | 840×700 | Living room, Hallway, Kitchen, Bedroom | Wood/tile/carpet; dining table & kitchen counter cover, rug, sofa, bed | Salvage Cache |
+| `CLINIC` | 860×700 | Reception, Pharmacy, Exam room | Cool sterile tile (`sterile`), red medical cross floor emblem (`medcross`), counters & exam table | Field Medkit |
+| `PRECINCT` | 880×700 | Lobby, Side office, Holding bay | Cool slate tile (`slate`), steel cell bar decals (`cellbars`), lobby desk & office cover | Overclock Stim |
+| `WAREHOUSE` | 920×720 | Side office, Main bay | Weathered concrete slab, caution floor strips (`caution`), 3 crate cover lanes & wide 220–240 doorways | Salvage Cache + interior fuel barrels |
+
+  - Crossing into a building briefly shows a non-blocking uppercase zone pill (`HOUSE`, `CLINIC`, `PRECINCT`, `WAREHOUSE`) in the bottom-center HUD (`pointer-events: none`).
+- **Interior pickups** (`src/engine/types.ts`, `src/engine/world.ts`, `src/engine/sim.ts`, `src/render/sprites.ts`, `src/render/minimap.ts`, `src/render/effects.ts`, `src/audio/synth.ts`):
+  - Deterministic wave-scoped spawning inside verified reachable rooms (`MAX_WAVE_PICKUPS = 6`, 1–2 per landmark), cleared on wave rollover and never auto-vacuumed at wave end:
+    - `medkit`: instant heal `max(10, round(25% maxHp))`.
+    - `overclock`: `7s` buff (`+25%` haste, `+12%` move speed; timer refreshes without infinite stacking) with a live cyan `OVERCLOCK` HUD pill.
+    - `salvage_cache`: `round(3 + wave * 0.6)` Salvage.
+    - `supply_crate`: instant `15%` max HP heal + `round(2 + wave * 0.5)` Salvage + `5s` Overclock.
+  - Rendered with pulsing ground rings, procedural Canvas icons (zero `shadowBlur`), floating pickup text, synth pickup chime, and color-coded minimap dots (green = Medkit, cyan = Overclock, amber = Salvage/Supply Crate).
+- **Shootable explosive barrels** (`src/engine/combat.ts`, `src/engine/world.ts`, `src/render/sprites.ts`, `src/render/effects.ts`):
+  - Deterministic red fuel barrels (`25 HP`, capped at `MAX_WAVE_BARRELS = 8`) placed inside Warehouse bays and outdoor landmark corners clear of doorways/lanes, reset each wave.
+  - Friendly and hostile projectiles damage barrels; at `0 HP`, a `0.18s` warning pulse precedes a `135`-radius AoE explosion (`round(38 + wave * 8)` damage, `220` knockback, chain-detonating nearby barrels, scorch decal, burst particles, micro-shake, and boom synth cue).
+- **Touch Dash ergonomics & Cloudflare PR preview** (`src/ui/touch.css`, `wrangler.jsonc`, `package.json`):
+  - Inset `.touch-dash` from right (`max(48px, safe-area + 36px)`) and bottom (`max(38px, safe-area + 28px)`) edges to mirror the left thumbstick's natural resting arc.
+  - Added `"previews": {}` to `wrangler.jsonc` and `wrangler: "^4.135.0"` to `devDependencies`.
+- **Balance & verification:**
+  - `npx tsc --noEmit`: PASS.
+  - `npx vitest run`: 67/68 tests pass in parallel; 50-run balance improved to **average wave 9.70, Wave 10 wins 32/50, past Wave 3 50/50** (zero NaN/Infinity, zero trapped bodies). Late-shop excess-Scrap stays well below 10%: **Standard 1/185 (0.5%)**, **Hardcore 2/132 (1.5%)**. (`sim.test.ts` elapsed 5326 ms vs 5000 ms wall-clock budget on this cloud VM's vCPU).
+  - `npm run build`: PASS.
+  - `npx playwright test --reporter=list`: unverified in sandbox (Chromium binary not installed in cloud VM — verify on Cloudflare preview URL).
+- **dist/:** 39 files, 209,730 bytes (204.8 KiB), with a 126.96 kB JS bundle and a 24.78 kB CSS bundle.
+
+

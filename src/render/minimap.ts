@@ -41,6 +41,13 @@ export class Minimap {
     ctx.setTransform(scale, 0, 0, scale, pw / 2 - p.x * scale, ph / 2 - p.y * scale);
     const view = { x0: p.x - pw / 2 / scale, y0: p.y - ph / 2 / scale, x1: p.x + pw / 2 / scale, y1: p.y + ph / 2 / scale };
     this.drawGeometry(ctx, world, view, scale);
+    for (const item of state.pickups) {
+      ctx.fillStyle = item.kind === 'medkit' ? '#4ade80' : item.kind === 'overclock' ? '#38bdf8' : '#fbbf24';
+      const r = 3.2 * dpr / scale;
+      ctx.beginPath();
+      ctx.arc(item.x, item.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
     for (const e of state.enemies) {
       if (e.hp <= 0) continue;
       const boss = e.kind === 'apex';

@@ -153,6 +153,24 @@ export class Effects {
         case 'boss':
           this.impact(shake, 5, 0.18, 0);
           break;
+        case 'pickup': {
+          const label = this.numbers.take(0.9);
+          if (label) {
+            label.x = event.x;
+            label.y = event.y - 14;
+            label.text = event.text;
+            label.crit = true;
+          }
+          const tint = event.kind === 'medkit' ? '#4ade80' : event.kind === 'overclock' ? '#38bdf8' : '#fbbf24';
+          this.burst(event.x, event.y, tint, 10, 95);
+          break;
+        }
+        case 'barrel_boom':
+          this.burst(event.x, event.y, '#ff9c3b', 22, 220);
+          this.burst(event.x, event.y, '#ffe170', 12, 140);
+          this.decal('scuff', event.x, event.y, 34);
+          this.impact(shake, 7, 0.18, 0.03);
+          break;
       }
     }
   }

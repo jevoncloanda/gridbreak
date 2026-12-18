@@ -7,5 +7,6 @@
   },
   "routes": [
     { "pattern": "gridbreak.jevoncl.com", "custom_domain": true }
-  ]
+  ],
+  "previews": {}
 }
