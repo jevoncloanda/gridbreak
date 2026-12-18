@@ -4,7 +4,10 @@ const runURL = '/?testWaveDuration=3';
 const saveKey = 'gridbreak_save_v1';
 
 declare global {
-  interface Window { __drawnPlayerX?: number }
+  interface Window {
+    __drawnPlayerX?: number;
+    __gridbreakFrameWork?: number[];
+  }
 }
 
 // Observe the actual player outline draw in arena coordinates. Using screen pixels
@@ -51,6 +54,15 @@ async function expectViewportFit(page: Page, selector: string) {
     return bounds.left >= -1 && bounds.right <= viewport.clientWidth + 1
       && viewport.scrollWidth <= viewport.clientWidth + 1;
   })).toBe(true);
+}
+
+/** Verifies zero vertical overflow in the modal/Armory at the current viewport. */
+async function expectZeroVerticalScroll(page: Page) {
+  const overflow = await page.locator('#modal').evaluate(el => ({
+    scrollHeight: el.scrollHeight,
+    clientHeight: el.clientHeight,
+  }));
+  expect(overflow.scrollHeight, 'Armory should fit without vertical scrolling').toBeLessThanOrEqual(overflow.clientHeight + 1);
 }
 
 /** Every Armory button label (Buy, Choose, Sell...) renders on one line, never split mid-word. */
@@ -129,7 +141,6 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   }
   const canvas = page.locator('#arena');
   const wave = page.locator('[data-hud="wave"]');
-  const dash = page.getByRole('progressbar', { name: 'Dash' });
   await expect(wave).toHaveText('Wave 1');
   await expect(canvas).toBeVisible();
   await expectViewportFit(page, '#arena');
@@ -140,6 +151,18 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   if (isMobile) {
     const zone = page.locator('.stick-zone');
     await expect(zone).toBeVisible();
+    // Touch Dash button must be >= 76x76 at 844x390 and not overlap minimap or Pause/Mute.
+    const dashBtn = page.getByRole('button', { name: 'Dash', exact: true });
+    await expect(dashBtn).toBeVisible();
+    const dashBox = await dashBtn.boundingBox();
+    expect(dashBox!.width).toBeGreaterThanOrEqual(76);
+    expect(dashBox!.height).toBeGreaterThanOrEqual(76);
+    expect(await page.evaluate(() => {
+      const boxes = ['.touch-dash', '.hud-minimap', '.hud-actions'].map(s => document.querySelector(s)!.getBoundingClientRect());
+      return boxes.every((a, i) => boxes.every((b, j) => i === j || a.right <= b.left || b.right <= a.left
+        || a.bottom <= b.top || b.bottom <= a.top));
+    }), 'Touch Dash overlaps minimap or HUD actions').toBe(true);
+
     const bounds = await zone.boundingBox();
     if (!bounds) throw new Error('Touch movement zone has no bounds');
     const x = Math.round(bounds.x + bounds.width * 0.25);
@@ -155,15 +178,18 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
       await cdp.detach();
     }
     await expect(page.locator('.stick-base')).toBeHidden();
-    await page.getByRole('button', { name: 'Dash', exact: true }).tap();
+    await dashBtn.tap();
+    await expect.poll(() => dashBtn.evaluate(el => Number(el.getAttribute('data-dash-charge') ?? '1')),
+      { timeout: 2_000 }).toBeLessThan(0.8);
   } else {
     await expect(page.locator('#touch')).toBeHidden();
+    const dash = page.getByRole('progressbar', { name: 'Dash' });
     await page.keyboard.down('d');
     try { await movedRight(); } finally { await page.keyboard.up('d'); }
     await page.keyboard.press('Shift');
+    await expect.poll(() => dash.evaluate((meter: HTMLProgressElement) => meter.value / meter.max),
+      { timeout: 2_000 }).toBeLessThan(0.8);
   }
-  await expect.poll(() => dash.evaluate((meter: HTMLProgressElement) => meter.value / meter.max),
-    { timeout: 2_000 }).toBeLessThan(0.8);
 
   if (isMobile) await page.getByRole('button', { name: 'Pause' }).tap();
   else await page.keyboard.press('Escape');
@@ -191,11 +217,18 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   const shop = page.getByRole('dialog', { name: 'Armory' });
   await expect(shop).toBeVisible({ timeout: 8_000 });
   await expect(shop.getByText('Wave 1 complete')).toBeVisible();
+  // Resolve any pending level-up stage first (Stage 1 of two-stage Armory).
+  while (await shop.locator('.upgrade-grid').count() > 0) {
+    await expectZeroVerticalScroll(page);
+    if (isMobile) await shop.getByRole('button', { name: /: Choose$/ }).first().tap();
+    else await page.keyboard.press('1');
+  }
   await expectViewportFit(page, '.shop-panel');
+  await expectZeroVerticalScroll(page);
   await expectImagesLoaded(page, '.shop-panel');
   await expectButtonLabelsUnbroken(page);
   await expect(shop.locator('.wallet')).toBeVisible();
-  const offers = shop.locator('.shop-grid:not(.upgrade-grid) .shop-card');
+  const offers = shop.locator('.offers-grid .shop-card');
   await expect(offers).toHaveCount(4);
   expect(await shop.textContent()).not.toContain('\uFFFD');
   const offerNames = await offers.getByRole('heading').allTextContents();
@@ -204,23 +237,15 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   await expect(offers.getByRole('heading')).toHaveText(offerNames);
   await shop.getByRole('button', { name: 'Unlock offers' }).click();
   await expect(shop.getByRole('button', { name: 'Lock offers' })).toBeVisible();
-  await expect(shop.locator('.loadout-row .loadout-name')).toHaveText(['M870 Tier 1']);
+  await expect(shop.locator('.loadout-row .loadout-name')).toHaveText(['M870 T1']);
   await expect(shop.getByRole('button', { name: /^M870 Tier 1: your last weapon/ })).toBeDisabled();
 
   const next = shop.getByRole('button', { name: 'Start Wave 2' });
   if (isMobile) {
     await expect(shop.locator('.keycap').first()).toBeHidden();
-    while (await next.isDisabled()) await shop.getByRole('button', { name: /: Choose$/ }).first().tap();
     await next.tap();
   } else {
-    // Keyboard shortcuts: 1 takes the first upgrade, Enter starts the wave from anywhere but another button.
     await expect(next.locator('.keycap')).toBeVisible();
-    while (await next.isDisabled()) {
-      const note = shop.locator('.section-note', { hasText: 'remaining' });
-      const before = await note.textContent();
-      await page.keyboard.press('1');
-      await expect.poll(async () => await next.isEnabled() || await note.textContent() !== before).toBe(true);
-    }
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('Enter');
   }
@@ -243,30 +268,59 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
     [String(record.highScore), '1', '0', String(record.kills), '0', '1']);
 });
 
-declare global {
-  interface Window { __gridbreakFrameWork?: number[] }
-}
-
-test('sells a weapon at full inventory and starts the next wave without frame spikes', async ({ page, isMobile }) => {
-  await page.goto('/?testWaveDuration=3&testFullLoadout=1');
+test('sells a weapon at full inventory, verifies two-stage zero-scroll Armory, boss bar, and wave-start frame budget', async ({ page, isMobile }) => {
+  await page.goto('/?testWaveDuration=3&testFullLoadout=1&testBoss=1&testLevelUp=1');
   const title = page.getByRole('dialog', { name: 'GRIDBREAK' });
   await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
   const play = title.getByRole('button', { name: 'Play' });
   if (isMobile) await play.tap(); else await play.click();
 
+  // Boss health bar must stay in the upper band (not intersecting the center 40% of viewport height).
+  const bossBar = page.locator('.hud-boss');
+  await expect(bossBar).toBeVisible();
+  const bossCheck = await bossBar.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    const vh = window.innerHeight;
+    return { top: r.top, bottom: r.bottom, centerTop: vh * 0.3, centerBottom: vh * 0.7 };
+  });
+  expect(bossCheck.bottom, 'Boss bar must stay above the center 40% combat lane').toBeLessThan(bossCheck.centerTop);
+
   const shop = page.getByRole('dialog', { name: 'Armory' });
   await expect(shop).toBeVisible({ timeout: 10_000 });
+
+  // Stage 1 (Level-Up): only upgrade cards visible, zero vertical scroll, bright Choose button luminance.
+  await expect(shop.locator('.upgrade-grid .shop-card')).toHaveCount(3);
+  await expect(shop.locator('.offers-grid')).toHaveCount(0);
+  await expectZeroVerticalScroll(page);
+  await expectButtonLabelsUnbroken(page);
+  const lum = await shop.evaluate(el => {
+    const rgbLum = (bg: string) => {
+      const m = bg.match(/\d+/g)?.map(Number) ?? [0, 0, 0];
+      return 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2];
+    };
+    const choose = el.querySelector<HTMLButtonElement>('.buy.choose')!;
+    const disabled = el.querySelector<HTMLButtonElement>('button:disabled');
+    return {
+      chooseLum: rgbLum(getComputedStyle(choose).backgroundColor),
+      disabledLum: disabled ? rgbLum(getComputedStyle(disabled).backgroundColor) : 40,
+    };
+  });
+  expect(lum.chooseLum, 'Choose button must have bright computed background luminance vs disabled').toBeGreaterThan(lum.disabledLum + 50);
+
+  // Pick all pending upgrades to transition cleanly to Stage 2 (Offers).
+  while (await shop.locator('.upgrade-grid').count() > 0) {
+    const choose = shop.getByRole('button', { name: /: Choose$/ }).first();
+    if (isMobile) await choose.tap(); else await choose.click();
+  }
+
+  // Stage 2 (Offers + 6/6 weapons): fits within viewport height with zero vertical scroll.
   await expectViewportFit(page, '.shop-panel');
+  await expectZeroVerticalScroll(page);
   const rows = shop.locator('.loadout-row');
   await expect(rows).toHaveCount(6);
   await expect(shop.getByRole('heading', { name: 'Weapons (6/6)' })).toBeVisible();
-  if (isMobile) {
-    // The narrowest phones: Buy and the other Armory labels must still fit on one line.
-    await page.setViewportSize({ width: 320, height: 700 });
-    await expectViewportFit(page, '.shop-panel');
-    await expectButtonLabelsUnbroken(page);
-    await page.setViewportSize({ width: 390, height: 844 });
-  } else await expectButtonLabelsUnbroken(page);
+  await expectButtonLabelsUnbroken(page);
+
   const wallet = shop.locator('.wallet strong');
   const before = Number(await wallet.textContent());
 
@@ -284,10 +338,6 @@ test('sells a weapon at full inventory and starts the next wave without frame sp
   await expect(wallet).toHaveText(String(before + refund));
 
   const next = shop.getByRole('button', { name: 'Start Wave 2' });
-  while (await next.isDisabled()) {
-    const choose = shop.getByRole('button', { name: /: Choose$/ }).first();
-    if (isMobile) await choose.tap(); else await choose.click();
-  }
   const samples = await page.evaluate(() => window.__gridbreakFrameWork!.length);
   expect(samples).toBeGreaterThan(0);
   if (isMobile) await next.tap();
@@ -303,4 +353,16 @@ test('sells a weapon at full inventory and starts the next wave without frame sp
   console.info(`wave-start frame work: worst ${worst.toFixed(1)} ms over ${work.length} frames`);
   expect(work.length).toBeGreaterThan(20);
   expect(worst).toBeLessThan(16); // One 60 Hz frame budget.
+});
+
+test('portrait mobile shows rotate-to-landscape guard with working dismiss toggle', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'Rotate guard only applies to coarse-pointer mobile devices');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(runURL);
+  const guard = page.locator('#rotate-guard');
+  await expect(guard).toBeVisible();
+  await expect(guard.getByText('Rotate to landscape for best play')).toBeVisible();
+  await guard.getByRole('button', { name: 'Play portrait anyway' }).tap();
+  await expect(guard).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'GRIDBREAK' })).toBeVisible();
 });

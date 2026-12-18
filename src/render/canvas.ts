@@ -5,11 +5,11 @@ import { WEAPONS } from '../engine/data/weapons';
 import type { Enemy, GameState, Vec, WeaponId } from '../engine/types';
 import { lineBlocked, worldOf } from '../engine/world';
 import { CELL, type Structure, type World } from '../engine/worldgen';
-import { CHARACTER_DIAMETER, WEAPON_POSE, type Assets, type Sprite } from './assets';
+import { CHARACTER_DIAMETER, WEAPON_POSE, type Assets } from './assets';
 import { PLAYER_FLASH_ID } from './effects';
 import { LruCache } from './lru';
 import {
-  drawEnemyBase, drawEnemyVector, drawGem, drawMuzzle, drawPlayerBase, drawPlayerVector,
+  drawEnemyBase, drawEnemyVector, drawGem, drawPlayerBase, drawPlayerGear, drawPlayerLoadout, drawPlayerVector,
   drawProjectile, drawShadow, drawSprite, drawWarning, type Pose,
 } from './sprites';
 import { canopyOf, drawCanopy, PALETTE, paintWorld, type Canopy } from './world-art';
@@ -35,6 +35,9 @@ export interface FrameFx {
   flash?: ReadonlySet<number>;
   recoil?: number;
   recoilWeapon?: WeaponId;
+  slotRecoil?: Float32Array;
+  slotAngle?: Float32Array;
+  slotHasAim?: Uint8Array;
 }
 
 interface Track { angle: number; x: number; y: number; phase: number; moving: number; seen: number }
@@ -335,26 +338,22 @@ export class ArenaCanvas {
     const flashing = flash?.has(PLAYER_FLASH_ID) ?? false;
     const primary = player.weapons[0]?.kind ?? 'pulse';
     const pose = WEAPON_POSE[primary];
-    const sprite = assets ? assets.player[pose] ?? assets.player.gun ?? assets.player.hold : null;
-    const recoil = fx.recoil ?? 0;
+    // Prefer the unarmed 'hold' torso so procedural tiered weapons anchor cleanly without double-stacking.
+    const sprite = assets ? assets.player.hold ?? assets.player[pose] ?? assets.player.gun : null;
+    const primaryRecoil = fx.slotRecoil ? fx.slotRecoil[0] : (fx.recoil ?? 0);
     if (!sprite) {
       drawPlayerVector(ctx, player, track.angle, flashing);
     } else {
-      const kick = pose === 'hold' ? 0 : recoil * recoil * 3.2;
+      const kick = primaryRecoil * primaryRecoil * 2.2;
       this.setPose(track, flashing ? 0.9 : 0, kick);
       const scale = player.radius * PLAYER_SCALE;
       drawSprite(ctx, sprite, player.x, player.y, scale, this.pose);
-      if (pose !== 'hold') this.drawMuzzleAt(sprite, player, scale, track.angle, kick, recoil, fx.recoilWeapon ?? primary);
     }
+    drawPlayerGear(ctx, player, track.angle);
+    drawPlayerLoadout(ctx, player, track.angle, fx.slotRecoil, fx.slotAngle, fx.slotHasAim);
     for (const shot of state.projectiles) drawProjectile(ctx, shot);
 
     for (const [id, entry] of this.tracks) if (entry.seen !== this.frame) this.tracks.delete(id);
-  }
-
-  private drawMuzzleAt(sprite: Sprite, at: Vec, scale: number, angle: number, kick: number, strength: number, weapon: WeaponId): void {
-    const forward = sprite.muzzleX * scale - kick, side = sprite.muzzleY * scale;
-    const cos = Math.cos(angle), sin = Math.sin(angle);
-    drawMuzzle(this.ctx, at.x + cos * forward - sin * side, at.y + sin * forward + cos * side, angle, weapon, strength - 0.35);
   }
 
   /** Faces the nearest enemy any weapon could reach with a clear line, like the engine's auto-aim; otherwise the move heading. */

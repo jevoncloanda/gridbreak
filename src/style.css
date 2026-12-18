@@ -8,6 +8,9 @@
   --ink: #eef0ea;
   --soft: #b4b9ae;
   --accent: #e0a83a;
+  --choose: #10b981;
+  --choose-hover: #22c55e;
+  --choose-ink: #08110e;
   --olive: #7d8a4e;
   --hud: rgba(22, 25, 28, .86);
   --hud-line: #4a5157;
@@ -57,6 +60,61 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 button:disabled { color: var(--soft); opacity: .65; cursor: not-allowed; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 800; }
 button.primary:not(:disabled):hover { background: #f0c063; }
+button.choose {
+  background: var(--choose);
+  border-color: #34d399;
+  color: var(--choose-ink);
+  font-weight: 850;
+  box-shadow: 0 2px 10px rgba(16, 185, 129, .28);
+}
+button.choose:not(:disabled):hover {
+  background: var(--choose-hover);
+  border-color: #6ee7b7;
+}
+button.choose:focus-visible { outline-color: #6ee7b7; }
+
+/* ---------- Portrait Rotate Guard ---------- */
+
+.rotate-guard {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  place-items: center;
+  padding: max(1.2rem, env(safe-area-inset-top)) max(1.2rem, env(safe-area-inset-right))
+    max(1.2rem, env(safe-area-inset-bottom)) max(1.2rem, env(safe-area-inset-left));
+  background: rgba(11, 15, 20, .94);
+  backdrop-filter: blur(6px);
+}
+.rotate-card {
+  display: grid;
+  justify-items: center;
+  gap: .75rem;
+  max-width: 20rem;
+  padding: 1.5rem 1.35rem;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--accent);
+  border-radius: .75rem;
+  background: var(--surface);
+  text-align: center;
+  box-shadow: 0 1rem 3rem #000a;
+}
+.rotate-icon { width: 64px; height: 64px; color: var(--accent); }
+.rotate-title { margin: 0; font-size: 1.15rem; font-weight: 800; color: var(--ink); line-height: 1.25; }
+.rotate-sub { margin: 0; font-size: .85rem; color: var(--soft); line-height: 1.4; }
+.rotate-dismiss {
+  margin-top: .35rem;
+  min-height: 36px;
+  padding: .35rem .85rem;
+  background: transparent;
+  border-color: var(--line);
+  color: var(--soft);
+  font-size: .82rem;
+  font-weight: 650;
+}
+@media (orientation: portrait) and (pointer: coarse) {
+  body:not(.portrait-allowed) #rotate-guard { display: grid; }
+}
 
 /* ---------- HUD ---------- */
 
@@ -69,7 +127,7 @@ button.primary:not(:disabled):hover { background: #f0c063; }
   pointer-events: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  grid-template-areas: 'left clock right' 'boss boss boss';
+  grid-template-areas: 'left clock right';
   align-items: start;
   gap: .5rem;
   font-variant-numeric: tabular-nums;
@@ -124,6 +182,11 @@ button.primary:not(:disabled):hover { background: #f0c063; }
 .meter-hull.is-low .meter-value { color: #ff8b9d; }
 @keyframes hull-alarm { to { border-color: #ff5470; box-shadow: 0 0 .6rem #ff547099; } }
 
+/* Touch screens show cooldown directly on the enlarged Dash thumb pad, so hide the redundant top-left Dash bar. */
+@media (any-pointer: coarse), (pointer: coarse) {
+  .meter-dash { display: none; }
+}
+
 .hud-scrap {
   display: inline-flex;
   align-items: center;
@@ -161,9 +224,27 @@ button.primary:not(:disabled):hover { background: #f0c063; }
 }
 .icon-button svg { width: 22px; height: 22px; }
 .icon-button[aria-pressed='true'] { box-shadow: none; color: #ff8b9d; border-color: #ff8b9d; }
-.hud-boss { grid-area: boss; justify-self: center; width: min(30rem, 100%); }
-.hud-boss .hud-meter { padding: .45rem .7rem; background: var(--hud); border: 1px solid #6b2232; border-radius: .55rem; font-size: .8rem; }
-.hud-boss progress { height: 14px; }
+
+/* Boss bar is fixed directly under the top-center Wave pill so the center combat lane stays clear. */
+.hud-boss {
+  position: fixed;
+  top: calc(max(.5rem, env(safe-area-inset-top)) + 3.6rem);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(22rem, calc(100vw - 14rem));
+  pointer-events: none;
+  z-index: 1;
+}
+.hud-boss .hud-meter {
+  padding: .28rem .6rem .32rem;
+  gap: .14rem;
+  background: rgba(18, 20, 24, .92);
+  border: 1px solid #8c263b;
+  border-radius: .45rem;
+  font-size: .72rem;
+  box-shadow: 0 .35rem 1rem #000a;
+}
+.hud-boss progress { height: 9px; }
 
 /* ---------- Overlays ---------- */
 
@@ -176,8 +257,8 @@ button.primary:not(:disabled):hover { background: #f0c063; }
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-color: var(--line) transparent;
-  padding: max(.8rem, env(safe-area-inset-top)) max(.8rem, env(safe-area-inset-right))
-    max(.8rem, env(safe-area-inset-bottom)) max(.8rem, env(safe-area-inset-left));
+  padding: max(.6rem, env(safe-area-inset-top)) max(.7rem, env(safe-area-inset-right))
+    max(.6rem, env(safe-area-inset-bottom)) max(.7rem, env(safe-area-inset-left));
   background: #080d16d9;
 }
 .panel {
@@ -256,45 +337,76 @@ button.primary:not(:disabled):hover { background: #f0c063; }
 .keycap {
   display: inline-grid;
   place-items: center;
-  min-width: 1.35rem;
-  height: 1.35rem;
-  padding: 0 .3rem;
+  min-width: 1.3rem;
+  height: 1.3rem;
+  padding: 0 .28rem;
   border: 1px solid currentColor;
   border-bottom-width: 2px;
   border-radius: .3rem;
-  font: 750 .7rem/1 system-ui, sans-serif;
-  opacity: .7;
+  font: 750 .68rem/1 system-ui, sans-serif;
+  opacity: .75;
 }
 button:disabled .keycap { opacity: .35; }
 @media (hover: none), (pointer: coarse) {
   .keycap { display: none; }
 }
 
-/* ---------- Supply Depot ---------- */
+/* ---------- Zero-Scroll Two-Stage Armory ---------- */
 
-.shop-panel { width: min(100%, 68rem); }
-.shop-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .75rem 1rem; }
-.shop-panel h1 { margin-block: 0 .15rem; }
-.shop-status { color: var(--accent); font-weight: 700; font-size: .9rem; }
+.shop-panel {
+  width: min(100%, 68rem);
+  padding: .85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: .65rem;
+}
+.shop-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem .85rem;
+}
+.shop-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .2rem .75rem;
+}
+.shop-panel h1 { font-size: clamp(1.25rem, 2.6vw, 1.75rem); margin: 0; line-height: 1.1; }
+.shop-status { color: var(--accent); font-weight: 700; font-size: .88rem; }
+.shop-level-badge {
+  padding: .12rem .5rem;
+  border: 1px solid color-mix(in srgb, var(--choose) 55%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--choose) 14%, transparent);
+  color: #6ee7b7;
+  font-size: .78rem;
+  font-weight: 750;
+}
+.shop-head-right {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  margin-inline-start: auto;
+}
 .wallet {
   display: inline-flex;
   align-items: center;
-  gap: .45rem;
-  padding: .45rem .9rem .45rem .65rem;
+  gap: .38rem;
+  padding: .32rem .7rem .32rem .5rem;
   border: 1px solid #6a4a1f;
-  border-radius: .55rem;
+  border-radius: .48rem;
   background: #1c1409;
   color: var(--scrap);
   font-variant-numeric: tabular-nums;
 }
-.wallet img { width: 1.5rem; height: 1.5rem; }
-.wallet strong { font-size: 1.6rem; line-height: 1; font-weight: 850; }
-.wallet span { font-size: .78rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
-.section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .75rem; margin-block: 1.4rem .6rem; }
-.panel .section-head h2 { margin: 0; font-size: .82rem; font-weight: 850; letter-spacing: .12em; text-transform: uppercase; color: #dfe8f5; }
-.section-note { color: var(--soft); font-size: .8rem; }
+.wallet img { width: 1.15rem; height: 1.15rem; }
+.wallet strong { font-size: 1.2rem; line-height: 1; font-weight: 850; }
+.wallet span { font-size: .72rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.shop-head-right .start { min-height: 38px; padding: .35rem .85rem; font-size: .88rem; white-space: nowrap; }
 
-.shop-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .65rem; }
+.shop-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .55rem; }
 .upgrade-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .tier-1 { --tier: var(--tier-1); }
 .tier-2 { --tier: var(--tier-2); }
@@ -305,133 +417,263 @@ button:disabled .keycap { opacity: .35; }
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: .55rem;
+  gap: .4rem;
   min-width: 0;
-  padding: .6rem;
+  padding: .5rem;
   border: 1px solid color-mix(in srgb, var(--tier, var(--line)) 62%, transparent);
-  border-radius: .65rem;
+  border-radius: .6rem;
   background: linear-gradient(180deg, color-mix(in srgb, var(--tier, var(--line)) 12%, #131e2f), #111a28 55%);
-  box-shadow: 0 .6rem 1.4rem -.9rem color-mix(in srgb, var(--tier, #000) 80%, transparent), inset 0 1px #ffffff12;
+  box-shadow: 0 .5rem 1.2rem -.8rem color-mix(in srgb, var(--tier, #000) 80%, transparent), inset 0 1px #ffffff12;
   overflow-wrap: anywhere;
 }
 .shop-card.tier-3, .shop-card.tier-4 {
-  box-shadow: 0 .7rem 1.8rem -.7rem color-mix(in srgb, var(--tier) 90%, transparent), inset 0 1px #ffffff1c;
+  box-shadow: 0 .6rem 1.5rem -.7rem color-mix(in srgb, var(--tier) 90%, transparent), inset 0 1px #ffffff1c;
 }
-.shop-card h3 { font-size: 1.02rem; font-weight: 800; line-height: 1.2; }
+.shop-card h3 { font-size: .95rem; font-weight: 800; line-height: 1.18; }
 .card-art {
   position: relative;
   display: grid;
   place-items: center;
-  height: 5.5rem;
+  height: 4.5rem;
   border: 1px solid #ffffff0f;
-  border-radius: .45rem;
+  border-radius: .42rem;
   background:
     radial-gradient(circle at 50% 58%, color-mix(in srgb, var(--weapon, var(--tier, #333)) 30%, transparent), transparent 68%),
     #0a111d;
 }
 .weapon-glyph {
   position: absolute;
-  right: .4rem;
-  bottom: .4rem;
+  right: .35rem;
+  bottom: .35rem;
   display: grid;
   place-items: center;
-  width: 1.65rem;
-  height: 1.65rem;
+  width: 1.45rem;
+  height: 1.45rem;
   border: 1px solid color-mix(in srgb, var(--weapon) 55%, transparent);
   border-radius: 50%;
   background: #0a111de6;
   color: var(--weapon);
 }
-.weapon-glyph svg { width: 1rem; height: 1rem; }
-.item-glyph { width: 3rem; height: 3rem; color: #e3ecf8; filter: drop-shadow(0 .2rem .25rem #000a); }
+.weapon-glyph svg { width: .88rem; height: .88rem; }
+.item-glyph { width: 2.6rem; height: 2.6rem; color: #e3ecf8; filter: drop-shadow(0 .18rem .22rem #000a); }
 .item-glyph svg { width: 100%; height: 100%; }
 .tier-badge, .merge-badge {
   position: absolute;
-  padding: .08rem .4rem;
-  border-radius: .3rem;
-  font-size: .66rem;
+  padding: .05rem .36rem;
+  border-radius: .28rem;
+  font-size: .62rem;
   font-weight: 850;
-  letter-spacing: .07em;
-  line-height: 1.5;
+  letter-spacing: .06em;
+  line-height: 1.45;
   text-transform: uppercase;
   white-space: nowrap;
 }
 .tier-badge {
-  top: .4rem;
-  left: .4rem;
+  top: .32rem;
+  left: .32rem;
   border: 1px solid color-mix(in srgb, var(--tier) 65%, transparent);
   background: color-mix(in srgb, var(--tier) 20%, #0a111d);
   color: var(--tier);
 }
-.merge-badge { bottom: .4rem; left: .4rem; background: var(--merge); color: #04170d; box-shadow: 0 .2rem .5rem -.15rem #5ef0a8aa; }
-.card-stats { display: flex; flex-wrap: wrap; gap: .25rem; margin: 0; padding: 0; list-style: none; }
-.card-stats li { padding: .08rem .42rem; border-radius: .3rem; background: #ffffff0e; color: var(--soft); font-size: .76rem; font-variant-numeric: tabular-nums; }
+.merge-badge { bottom: .32rem; left: .32rem; background: var(--merge); color: #04170d; box-shadow: 0 .2rem .5rem -.15rem #5ef0a8aa; }
+.card-stats { display: flex; flex-wrap: wrap; gap: .2rem; margin: 0; padding: 0; list-style: none; }
+.card-stats li { padding: .06rem .36rem; border-radius: .28rem; background: #ffffff0e; color: var(--soft); font-size: .72rem; font-variant-numeric: tabular-nums; }
 .card-stats li.up { color: #86f2bd; }
 .card-stats li.down { color: #ff95a5; }
-.card-note { color: var(--soft); font-size: .85rem; }
-.buy { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .2rem .5rem; margin-top: auto; width: 100%; white-space: nowrap; }
+.card-note { color: var(--soft); font-size: .78rem; line-height: 1.25; }
+.buy { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .18rem .42rem; margin-top: auto; width: 100%; min-height: 38px; padding: .3rem .55rem; font-size: .86rem; white-space: nowrap; }
 /* Labels and prices never break mid-word; on narrow cards the price drops to its own line. */
 .button-label, .cost { flex: none; white-space: nowrap; }
 /* Keycaps sit a clear step away from the label they belong to. */
-button > .keycap { margin-inline-end: .5rem; vertical-align: .05em; }
+button > .keycap { margin-inline-end: .45rem; vertical-align: .04em; }
 .buy > .keycap { margin-inline-end: 0; }
-.cost { display: inline-flex; align-items: center; gap: .3rem; font-variant-numeric: tabular-nums; }
-button > .button-label + .cost { margin-inline-start: .35rem; }
+.cost { display: inline-flex; align-items: center; gap: .25rem; font-variant-numeric: tabular-nums; }
+button > .button-label + .cost { margin-inline-start: .3rem; }
 .buy > .button-label + .cost { margin-inline-start: 0; }
-.scrap-icon { width: 1rem; height: 1rem; }
-.buy.primary .cost { padding: .05rem .4rem; border-radius: .3rem; background: #0b0f1722; }
+.scrap-icon { width: .92rem; height: .92rem; }
+.buy.primary .cost { padding: .04rem .35rem; border-radius: .28rem; background: #0b0f1722; }
 .is-unavailable { border-color: #2b3a52; background: #101826; box-shadow: none; }
 .is-unavailable .card-art > img, .is-unavailable .card-art > .weapon-glyph, .is-unavailable .item-glyph { filter: grayscale(.85); opacity: .45; }
 .is-unavailable h3 { color: var(--soft); }
 .is-unavailable .buy:disabled { opacity: 1; border-style: dashed; background: transparent; color: #ff9aa8; }
 .is-sold { border-style: dashed; border-color: var(--line); background: transparent; box-shadow: none; opacity: .6; }
 .is-sold .card-art { background: none; border-style: dashed; }
-.ghost { margin-top: .6rem; background: transparent; }
+.shop-upgrade-footer { display: flex; justify-content: center; }
+.shop-upgrade-footer .ghost { min-height: 38px; padding: .3rem .9rem; font-size: .86rem; background: transparent; }
 
-/* Loadout rows: sell and overcharge each equipped weapon. */
-.loadout-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; }
-.loadout-row, .service-card {
-  display: grid;
-  grid-template-columns: 4.6rem minmax(0, 1fr) auto;
+/* Compact bottom strip: controls + equipped weapon chips. */
+.shop-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: .45rem;
+  padding-top: .45rem;
+  border-top: 1px solid var(--line);
+}
+.shop-toolbar {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: .6rem;
+  gap: .4rem;
+}
+.shop-toolbar button {
+  min-height: 34px;
+  padding: .25rem .65rem;
+  font-size: .82rem;
+}
+.shop-panel .loadout-heading {
+  margin: 0 0 0 auto;
+  font-size: .75rem;
+  font-weight: 850;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: #dfe8f5;
+  white-space: nowrap;
+}
+.loadout-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .38rem; }
+.loadout-row {
+  display: grid;
+  grid-template-columns: 3.1rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .38rem;
   min-width: 0;
-  padding: .4rem .5rem;
+  padding: .26rem .38rem;
   border: 1px solid color-mix(in srgb, var(--tier, var(--line)) 55%, transparent);
-  border-radius: .55rem;
+  border-radius: .45rem;
   background: color-mix(in srgb, var(--tier, var(--line)) 7%, var(--raised));
 }
-.loadout-gun { display: block; height: 2.3rem; color: var(--weapon); }
-.loadout-text, .service-text { display: grid; min-width: 0; line-height: 1.25; }
-.loadout-name { font-weight: 800; font-size: .9rem; }
-.loadout-role { color: var(--soft); font-size: .74rem; }
-.loadout-actions { display: flex; gap: .35rem; }
-.loadout-actions button, .service-card button { min-height: 38px; padding: .25rem .55rem; font-size: .8rem; }
+.loadout-gun { display: block; height: 1.6rem; color: var(--weapon); }
+.loadout-text { display: grid; min-width: 0; line-height: 1.15; }
+.loadout-name { font-weight: 800; font-size: .78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.loadout-actions { display: flex; gap: .25rem; }
+.loadout-actions button { min-height: 28px; padding: .15rem .38rem; font-size: .72rem; }
 .sell .refund { color: #86f2bd; font-variant-numeric: tabular-nums; }
 .sell.is-armed { border-color: #ff7a8e; background: color-mix(in srgb, #ff5470 18%, var(--raised)); color: #ffd6dd; }
 .sell.is-armed .refund { color: #ffe7a3; }
 .overcharge:not(:disabled) { border-color: color-mix(in srgb, var(--weapon) 60%, var(--line)); }
-.services { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 32rem; }
-.service-card { grid-template-columns: minmax(0, 1fr) auto; --tier: #ff5470; }
 .repair:not(:disabled) { border-color: #ff7a8e; }
 
 /* Layered gun art. Tier 3 and 4 thumbnails get a tier-coloured glow. */
 .gun-svg { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 .2rem .18rem #000c); }
 .tier-3 .gun-svg { filter: drop-shadow(0 .2rem .18rem #000c) drop-shadow(0 0 .3rem color-mix(in srgb, var(--tier) 55%, transparent)); }
 .tier-4 .gun-svg { filter: drop-shadow(0 .2rem .18rem #000c) drop-shadow(0 0 .45rem color-mix(in srgb, var(--tier) 75%, transparent)); }
-.weapon-art .gun { display: block; width: 72%; max-width: 8rem; height: 3.6rem; color: var(--weapon); }
-.shop-actions .start { margin-inline-start: auto; min-width: 11rem; }
-.shop-actions .cost img, .ghost .cost img { opacity: .9; }
+.weapon-art .gun { display: block; width: 72%; max-width: 7.5rem; height: 3.2rem; color: var(--weapon); }
+.shop-toolbar .cost img, .ghost .cost img { opacity: .9; }
 
-@media (max-width: 960px) {
-  .loadout-list { grid-template-columns: minmax(0, 1fr); }
+/* ---------- Phone Landscape (short viewports <= 520px tall) ---------- */
+
+@media (max-height: 520px) {
+  #hud {
+    top: max(.3rem, env(safe-area-inset-top));
+    right: max(.4rem, env(safe-area-inset-right));
+    left: max(.4rem, env(safe-area-inset-left));
+    gap: .35rem;
+  }
+  .hud-left { width: min(100%, 11.2rem); gap: .22rem; }
+  .hud-meters { padding: .24rem .38rem .28rem; gap: .18rem; border-radius: .42rem; }
+  .hud-meter { font-size: .62rem; line-height: 1; gap: .1rem; }
+  .hud-meter progress { height: 8px; }
+  .hud-scrap { font-size: .74rem; padding: .12rem .45rem .12rem .3rem; gap: .28rem; border-radius: .4rem; }
+  .hud-scrap img { width: .85rem; height: .85rem; }
+
+  /* Sleek single-row Wave pill: WAVE 10 • 22s */
+  .hud-clock {
+    display: inline-flex;
+    align-items: center;
+    gap: .38rem;
+    min-width: auto;
+    padding: .22rem .68rem;
+    border-radius: 999px;
+    line-height: 1;
+  }
+  [data-hud='wave'] { font-size: .68rem; letter-spacing: .1em; }
+  [data-hud='wave']::after { content: '•'; margin-inline-start: .38rem; opacity: .55; color: var(--soft); }
+  [data-hud='time'] { font-size: .88rem; }
+
+  .hud-right { gap: .25rem; }
+  .hud-actions { gap: .25rem; }
+  .icon-button { width: 34px; height: 34px; min-height: 34px; border-radius: .35rem; }
+  .icon-button svg { width: 18px; height: 18px; }
+  .hud-minimap { width: 82px; height: 82px; aspect-ratio: 1; border-radius: .35rem; }
+
+  /* Boss health bar directly underneath the single-row Wave pill */
+  .hud-boss {
+    top: calc(max(.3rem, env(safe-area-inset-top)) + 2.05rem);
+    width: min(17rem, calc(100vw - 15rem));
+  }
+  .hud-boss .hud-meter { padding: .18rem .48rem .22rem; font-size: .64rem; gap: .1rem; }
+  .hud-boss progress { height: 7px; }
+
+  /* Zero-scroll Armory on 844x390 landscape phones */
+  #modal {
+    padding: max(.3rem, env(safe-area-inset-top)) max(.5rem, env(safe-area-inset-right))
+      max(.3rem, env(safe-area-inset-bottom)) max(.5rem, env(safe-area-inset-left));
+  }
+  .shop-panel {
+    padding: .45rem .65rem;
+    gap: .38rem;
+    border-radius: .5rem;
+  }
+  .shop-panel h1 { font-size: 1.05rem; }
+  .shop-status { font-size: .76rem; }
+  .shop-level-badge { font-size: .7rem; padding: .08rem .4rem; }
+  .wallet { padding: .18rem .5rem .18rem .38rem; gap: .28rem; }
+  .wallet img { width: .92rem; height: .92rem; }
+  .wallet strong { font-size: .95rem; }
+  .wallet span { font-size: .64rem; }
+  .shop-head-right .start { min-height: 30px; padding: .2rem .65rem; font-size: .78rem; }
+
+  .shop-grid { gap: .38rem; }
+  .shop-card { padding: .35rem .4rem; gap: .24rem; border-radius: .48rem; }
+  .shop-card h3 { font-size: .82rem; }
+  .card-art { height: 2.95rem; border-radius: .32rem; }
+  .weapon-art .gun { height: 2.25rem; }
+  .item-glyph { width: 2rem; height: 2rem; }
+  .weapon-glyph { width: 1.15rem; height: 1.15rem; right: .22rem; bottom: .22rem; }
+  .weapon-glyph svg { width: .7rem; height: .7rem; }
+  .tier-badge, .merge-badge { font-size: .54rem; padding: .03rem .28rem; }
+  .card-note { display: none; }
+  .card-stats { gap: .16rem; }
+  .card-stats li { font-size: .64rem; padding: .03rem .28rem; }
+  .buy { min-height: 30px; padding: .18rem .4rem; font-size: .76rem; }
+  .shop-upgrade-footer .ghost { min-height: 30px; padding: .2rem .75rem; font-size: .78rem; }
+
+  .shop-bottom { gap: .28rem; padding-top: .3rem; }
+  .shop-toolbar { gap: .3rem; }
+  .shop-toolbar button { min-height: 28px; padding: .15rem .5rem; font-size: .74rem; }
+  .shop-panel .loadout-heading { font-size: .68rem; }
+  .loadout-list { gap: .26rem; }
+  .loadout-row {
+    grid-template-columns: 2.4rem minmax(0, 1fr) auto;
+    gap: .28rem;
+    padding: .16rem .3rem;
+  }
+  .loadout-gun { height: 1.25rem; }
+  .loadout-name { font-size: .7rem; }
+  .loadout-actions button { min-height: 24px; padding: .1rem .32rem; font-size: .66rem; }
+
+  /* Compact title/pause menus on short landscape screens */
+  .panel:not(.shop-panel) { padding: .7rem .95rem; }
+  .panel:not(.shop-panel) h1 { font-size: 1.5rem; margin-block: .1rem .25rem; }
+  .loadout { gap: .5rem; margin-block: .5rem; }
+  .choice { padding: .35rem .45rem; gap: .2rem; }
+  .choice-art { height: 2rem; }
+  .choice-art .gun-svg { height: 1.6rem; }
+  .choice-name { font-size: .8rem; }
+  .choice-role { font-size: .66rem; }
+  .run-summary { gap: .3rem; }
+  .run-summary > div { padding: .3rem .5rem; }
+  .run-summary dd { font-size: .95rem; }
+  .run-summary dt { font-size: .68rem; }
+  .panel-actions { margin-top: .55rem; }
+  .panel-actions button { min-height: 34px; padding: .25rem .65rem; font-size: .82rem; }
+}
+
+/* ---------- Narrow / Portrait Fallback ---------- */
+
+@media (max-width: 960px) and (min-height: 521px) {
+  .loadout-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 680px) {
-  .loadout-row { grid-template-columns: 4.2rem minmax(0, 1fr); grid-template-areas: 'gun text' 'actions actions'; }
-  .loadout-gun { grid-area: gun; }
-  .loadout-text { grid-area: text; }
-  .loadout-actions { grid-area: actions; }
-  .loadout-actions button { flex: 1 1 0; }
   .weapon-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .run-summary.lifetime { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .shop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -448,21 +690,23 @@ button > .button-label + .cost { margin-inline-start: .35rem; }
   .upgrade-card h3 { grid-area: name; }
   .upgrade-card .card-stats { grid-area: stats; }
   .upgrade-card .buy { grid-area: button; width: auto; margin: 0; }
-  .card-art { height: 4.6rem; }
-  .shop-actions .start { flex: 1 0 100%; margin-inline-start: 0; }
+  .loadout-list { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 480px) {
-  #hud { gap: .4rem; }
-  .hud-meters { gap: .25rem; padding: .35rem .45rem .4rem; }
+  #hud { gap: .35rem; }
+  .hud-meters { gap: .22rem; padding: .3rem .42rem .35rem; }
   .hud-meter { font-size: .64rem; gap: .12rem; }
   .hud-meter progress { height: 9px; }
-  .hud-scrap { font-size: .86rem; padding: .15rem .5rem .15rem .35rem; }
-  .hud-clock { min-width: 4.9rem; padding: .25rem .55rem .3rem; }
+  .hud-scrap { font-size: .84rem; padding: .15rem .45rem .15rem .32rem; }
+  .hud-clock { min-width: 4.8rem; padding: .22rem .55rem .28rem; }
   [data-hud='wave'] { font-size: .62rem; letter-spacing: .12em; }
-  [data-hud='time'] { font-size: 1.3rem; }
-  .hud-actions { gap: .3rem; }
-  .hud-minimap { width: 6.6rem; }
-  .shop-actions > button:not(.start) { flex: 1 1 0; }
+  [data-hud='time'] { font-size: 1.25rem; }
+  .hud-actions { gap: .28rem; }
+  .hud-minimap { width: 5.5rem; height: 5.5rem; aspect-ratio: 1; }
+  .hud-boss { top: calc(max(.5rem, env(safe-area-inset-top)) + 3.2rem); width: min(19rem, calc(100vw - 1.5rem)); }
+  .shop-head-right { width: 100%; justify-content: space-between; }
+  .shop-toolbar > button { flex: 1 1 auto; }
+  .shop-panel .loadout-heading { width: 100%; margin: .15rem 0 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .meter-hull.is-low progress, .menu-loading { animation: none; }

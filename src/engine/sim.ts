@@ -22,7 +22,7 @@ export function createGame(seed = 1, waveDurationOverride?: number, setup: RunSe
   const start = worldFor(worldSeed).start;
   return { rng: mulberry32(seed), worldSeed, player: { x: start.x, y: start.y, radius: 14, hp: 100,
     stats: { maxHp: 100, speed: 240, armor: 0, dodge: 0, crit: 0.05, damage: 1, haste: 1, regen: 0 },
-    dashTime: 0, dashCooldown: 0, heading: { x: 1, y: 0 }, weapons: [{ kind: weapon, tier: 1, cooldown: 0 }], scrap: 0, xp: 0, level: 1 },
+    dashTime: 0, dashCooldown: 0, heading: { x: 1, y: 0 }, weapons: [{ kind: weapon, tier: 1, cooldown: 0 }], items: [], scrap: 0, xp: 0, level: 1 },
     enemies: [], projectiles: [], gems: [], shop: { slots: [], locked: false, rerolls: 0, repairs: 0, overcharges: 0, picks: [], pendingLevels: 0 },
     phase: 'wave', waveDurationOverride, wave: 1, time: 0, spawnClock: 0, nextId: 1, won: false, bossDefeated: false,
     difficulty, kills: 0 };

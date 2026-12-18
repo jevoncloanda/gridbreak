@@ -216,3 +216,33 @@ Verification: typecheck, 18 Vitest tests, the production build, and both Playwri
   - The smoke test now checks that chunks stay between 1 and 32 and that Armory button labels never wrap: at 1280x720, at 390x844, and on phones also at 320x700.
 - **Verification:** typecheck, 64 Vitest tests in 11 files, the production build, and 4 Playwright tests passed; 12 of 12 passed with `--repeat-each=3`. The worst wave-start frame work was 1.9 to 4.6 ms.
 - **dist/:** 39 files, 178,589 bytes (174.4 KiB), with a 103.5 kB JS bundle and a 17.1 kB CSS bundle.
+
+- Phase 11: mobile landscape ergonomics, portrait rotate guard, compact HUD & fixed boss bar, enlarged touch Dash pad with radial cooldown, two-stage zero-scroll Armory with emerald Choose buttons, and dynamic multi-weapon rig, Tier 1-4 models, and passive gear overlays.
+
+## Phase 11
+
+- **Landscape lock & rotate guard** (`public/manifest.webmanifest`, `src/ui/rotate.ts`, `src/main.ts`):
+  - Manifest `orientation` set to `"landscape"`.
+  - Touch `Play` / `Restart` safely attempts `requestFullscreen()` followed by `screen.orientation.lock('landscape')` inside `try/catch` and promise rejection guards so iOS Safari and desktop fail silently.
+  - Coarse-pointer portrait viewports (`@media (orientation: portrait) and (pointer: coarse)`) show a crisp rotate-phone SVG prompt (`"Rotate to landscape for best play"`), auto-pausing active runs while rotated, with a `"Play portrait anyway"` toggle persisted in `sessionStorage` (`gridbreak_portrait_ok`).
+- **Compact phone HUD & Boss bar** (`src/style.css`):
+  - `.hud-boss` is now `position: fixed` directly underneath the top-center Wave pill (`pointer-events: none`), keeping the center combat lane unobstructed on desktop and phones.
+  - Under `@media (max-height: 520px)`, the top-left Health/XP/Salvage block shrinks ~50% with thin `8px` bars, the redundant top-left Dash bar hides on coarse-pointer touch screens, the top-center Wave box collapses to a single-row pill (`WAVE N • Ns`), Pause/Mute shrink to `34px`, and the minimap shrinks to an `82px` square (desktop remains `168px`). All fixed HUD and touch elements respect `env(safe-area-inset-*)`.
+- **Touch Dash pad** (`src/ui/touch.ts`, `src/ui/touch.css`):
+  - Enlarged bottom-right circular thumb pad (`clamp(78px, 21vh, 108px)`) anchored in the right-thumb arc with chevron icon, `"DASH"` label, ready glow, pressed feedback, and a live SVG radial cooldown sweep.
+- **Zero-scroll two-stage Armory & `Choose` contrast** (`src/ui/shop-ui.ts`, `src/style.css`):
+  - Stage 1 (`pendingLevels > 0`) renders only the slim header, 3 side-by-side Upgrade cards with high-contrast emerald `Choose` buttons (`#10b981` / `#08110e`), and the `Reroll upgrades` bar.
+  - Stage 2 (`pendingLevels === 0`) integrates `Start Wave N+1` in the top-right header, renders 4 Offer cards in a single row, and places Lock/Reroll/Heal plus compact equipped weapon chips (with Upgrade & two-step Sell) in a compact bottom strip that fits `844×390` phones and `1280×720` desktop with zero vertical scrolling.
+  - All keyboard shortcuts (`1-3` / `1-4`, `R`, `Enter`), economy sinks, and narrow-portrait fallbacks remain intact.
+- **Dynamic multi-weapon rig, Tier 1-4 models & passive gear overlays** (`src/engine/types.ts`, `src/engine/sim.ts`, `src/engine/shop.ts`, `src/engine/combat.ts`, `src/render/effects.ts`, `src/render/sprites.ts`, `src/render/canvas.ts`, `src/ui/gun-art.ts`):
+  - Engine records acquired passive `items: ItemId[]` on `Player` and emits `slot` + `angle` on `fire` events (100% pure TypeScript, zero gameplay rule changes).
+  - Soldier renders using the unarmed `hold` sprite base with all 1–6 equipped weapons mounted cleanly (slot 0 primary front aim, slots 1–5 symmetric tactical flanking/shoulder/dorsal mounts), each with independent target aim, recoil kick, muzzle flash, and Tier 1–4 procedural Canvas hardware evolution (mirrored in Armory SVGs in `gun-art.ts`).
+  - **Player passive overlay mapping** (`drawPlayerGear` & `drawPlayerBase` in `src/render/sprites.ts`):
+    - `plating` (`Body Armor`) / `shield` (`Ballistic Plates`) → tan/olive ceramic plate carrier vest over torso.
+    - `bulwark` (`Heavy Plates`) → dark-steel angled shoulder pauldrons and beveled chest plate.
+    - `scope` (`Red Dot Sight`) → glowing red optic dot on primary weapon + faint short red laser sightline.
+    - `capacitor` (`Speed Loader`) / `amplifier` (`Hollow Points`) → brass magazine pouch / ammo belt trim across torso.
+    - `lightFrame` (`Light Kit`) / `phase` (`Evasion Drills`) → high-mobility mint-cyan shoulder trim + crisp tinted dash afterimage.
+- **Verification:** `npx tsc --noEmit`, 64 Vitest tests across 11 files (`sim.test.ts` 4942 ms standalone; 50-run balance unchanged: average wave 9.66, Wave 10 wins 30/50, past Wave 3 50/50), and `npm run build` passed. Playwright tests updated in `playwright.config.ts` and `e2e/smoke.spec.ts` (unverified in cloud sandbox due to missing Chromium binary; verify on preview URL).
+- **dist/:** 39 files, 196,377 bytes (191.8 KiB), with a 114.23 kB JS bundle and a 24.16 kB CSS bundle.
+
