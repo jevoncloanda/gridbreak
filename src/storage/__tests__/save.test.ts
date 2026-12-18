@@ -13,8 +13,26 @@ describe('save migration', () => {
 
   it('round-trips the current shape', () => {
     const save = { ...defaultSave(), runs: 9, victories: 2, kills: 812, bestWave: 12,
-      bestWaveByDifficulty: { standard: 12, hardcore: 6 }, weapon: 'rail' as const, difficulty: 'hardcore' as const };
+      bestWaveByDifficulty: { standard: 12, hardcore: 6 }, weapon: 'rail' as const, difficulty: 'hardcore' as const,
+      bestBoss: { standard: 35, hardcore: 10 }, dailyBest: { date: '2026-12-18', wave: 7 } };
     expect(parseSave(JSON.stringify(save))).toEqual(save);
+  });
+
+  it('gives a legacy v1 save empty boss and Daily records', () => {
+    const legacy = { highScore: 900, bestWave: 11, muted: false, shake: true, runs: 4, victories: 1, kills: 300,
+      bestWaveByDifficulty: { standard: 11, hardcore: 3 }, weapon: 'arc', difficulty: 'standard' };
+    const save = parseSave(JSON.stringify(legacy));
+    expect(save).toEqual({ ...legacy, bestBoss: { standard: 0, hardcore: 0 }, dailyBest: null });
+  });
+
+  it('drops corrupt boss and Daily records without throwing', () => {
+    for (const bestBoss of [null, 'W10', [10], { standard: 12, hardcore: -5 }, { standard: Infinity, hardcore: '10' }]) {
+      expect(parseSave(JSON.stringify({ bestBoss })).bestBoss).toEqual({ standard: 0, hardcore: 0 });
+    }
+    expect(parseSave(JSON.stringify({ bestBoss: { standard: 60.9, hardcore: 15 } })).bestBoss).toEqual({ standard: 60, hardcore: 15 });
+    for (const dailyBest of [null, 'today', { date: '2026-13-01', wave: 5 }, { date: '2026-12-18', wave: -1 }, { date: 20261218, wave: 4 }]) {
+      expect(parseSave(JSON.stringify({ dailyBest })).dailyBest).toBeNull();
+    }
   });
 
   it('rejects corrupt, hostile and out-of-range values', () => {
@@ -42,6 +60,26 @@ describe('lifetime records', () => {
     recordRun(save, state, tally, true);
     recordRun(save, state, tally, true);
     expect(save).toMatchObject({ kills: 20, victories: 1, bestWaveByDifficulty: { hardcore: 10 } });
+  });
+
+  it('keeps the best boss per difficulty and one Daily best per date', () => {
+    const save = defaultSave();
+    const state = createGame(1, undefined, { difficulty: 'hardcore' });
+    const tally = { kills: 0, won: false };
+    state.wave = 16; state.bestBossWave = 15;
+    recordRun(save, state, tally, false);
+    expect(save.bestBoss).toEqual({ standard: 0, hardcore: 15 });
+    state.bestBossWave = 10;
+    recordRun(save, state, tally, true, '2026-12-18');
+    expect(save.bestBoss).toEqual({ standard: 0, hardcore: 15 });
+    expect(save.dailyBest).toEqual({ date: '2026-12-18', wave: 16 });
+    state.wave = 4;
+    recordRun(save, state, tally, true, '2026-12-18');
+    expect(save.dailyBest).toEqual({ date: '2026-12-18', wave: 16 });
+    recordRun(save, state, tally, true, '2026-12-19');
+    expect(save.dailyBest).toEqual({ date: '2026-12-19', wave: 4 });
+    recordRun(save, state, tally, true);
+    expect(save.dailyBest).toEqual({ date: '2026-12-19', wave: 4 });
   });
 
   it('only banks kills from an abandoned mid-wave run', () => {

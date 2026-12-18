@@ -32,6 +32,19 @@ export function isBossWave(wave: number): boolean {
   return wave >= 10 && wave % 5 === 0;
 }
 
+/** Rank of a boss milestone for records: its wave number, or 0 when the wave has no boss. */
+export function bossMilestoneRank(wave: number): number {
+  return Number.isInteger(wave) && isBossWave(wave) ? wave : 0;
+}
+
+/** Record label such as `W10 Juggernaut`, `W35 ★ Juggernaut` or `W60 ★★ Breacher`; empty for no boss. */
+export function bossMilestoneLabel(wave: number): string {
+  const encounter = bossMilestoneRank(wave) ? bossEncounter(wave) : null;
+  if (!encounter) return '';
+  const crown = encounter.crown ? ` ${'★'.repeat(encounter.crown)}` : '';
+  return `W${wave}${crown} ${encounter.baseName}`;
+}
+
 /**
  * Deterministic boss roster every 5 waves starting at Wave 10:
  * W10 Juggernaut, W15 Breacher, W20 Mortar Chief, W25 Packmaster, W30 Twin Enforcers.

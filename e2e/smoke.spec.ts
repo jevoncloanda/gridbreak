@@ -10,6 +10,7 @@ declare global {
     __gridbreakFrameWork?: number[];
     __gridbreakDuskFrames?: number;
     __gridbreakFlareChevronX?: number;
+    __gridbreakEnd?: (kind: 'dead' | 'victory') => void;
   }
 }
 
@@ -276,8 +277,86 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   await expect(mute).toHaveAttribute('aria-pressed', 'true');
   await expect(scattergun).toBeChecked();
   await expect(hardcore).toBeChecked();
-  await expect(title.locator('.run-summary dd')).toHaveText(
+  await expect(title.locator('.run-summary dd:not(.stat-sub)')).toHaveText(
     [String(record.highScore), '1', '0', String(record.kills), '0', '1']);
+  await expect(title.locator('.run-summary .stat-sub')).toHaveText(['Boss —', 'Boss —']);
+  expect(record).toMatchObject({ bestBoss: { standard: 0, hardcore: 0 }, dailyBest: null });
+});
+
+test('boots a shared ?seed= link, locks it on the title, and copies it from Pause', async ({ page, context, isMobile }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('./?seed=test99&testWaveDuration=30');
+  const title = page.getByRole('dialog', { name: 'GRIDBREAK' });
+  await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
+  const badge = title.locator('.seed-badge');
+  await expect(badge).toHaveText('Shared Seed: TEST99');
+  await expect(title.getByRole('button', { name: 'Clear / Random' })).toBeVisible();
+  await expect(title.getByRole('button', { name: /^Daily Challenge \d{4}-\d{2}-\d{2} · D[A-Z2-9]{6}$/ })).toBeEnabled();
+  await expectViewportFit(page, '.menu-title');
+  await expectZeroVerticalScroll(page);
+  const play = title.getByRole('button', { name: 'Play', exact: true });
+  if (isMobile) await play.tap(); else await play.click();
+  await expect(page.locator('[data-hud="wave"]')).toHaveText('Wave 1');
+  if (isMobile) await page.getByRole('button', { name: 'Pause' }).tap();
+  else await page.keyboard.press('Escape');
+  const pause = page.getByRole('dialog', { name: 'Paused' });
+  await expect(pause.locator('.pause-seed')).toHaveText('Seed TEST99');
+  await expectViewportFit(page, '.menu-pause');
+  await expectZeroVerticalScroll(page);
+  const copy = pause.getByRole('button', { name: 'Copy Seed' });
+  if (isMobile) await copy.tap(); else await copy.click();
+  await expect(copy).toHaveAttribute('data-copied', 'yes');
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  const link = new URL(copied);
+  expect(link.searchParams.get('seed')).toBe('TEST99');
+  expect([...link.searchParams.keys()].filter(key => key.startsWith('test')), 'test flags stripped from the share link').toEqual([]);
+  // Clearing the shared seed restores random maps and strips it from the address bar.
+  await page.goto('./?seed=TEST99&testWaveDuration=30');
+  await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
+  await page.getByRole('button', { name: 'Clear / Random' }).click();
+  await expect(page.locator('.seed-badge')).toHaveCount(0);
+  await expect(page.locator('.seed-note')).toHaveText('Random map each run');
+  expect(new URL(page.url()).searchParams.get('seed')).toBeNull();
+  expect(new URL(page.url()).searchParams.get('testWaveDuration')).toBe('30');
+});
+
+test('shows a zero-scroll Run Breakdown with kit, seed and replay actions after a run ends', async ({ page, isMobile }) => {
+  await page.goto('./?seed=GB7K2M&testWaveDuration=30&testFullLoadout=8');
+  await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
+  const play = page.getByRole('button', { name: 'Play', exact: true });
+  if (isMobile) await play.tap(); else await play.click();
+  await expect(page.locator('[data-hud="wave"]')).toHaveText('Wave 1');
+  await page.evaluate(() => window.__gridbreakEnd!('dead'));
+  const over = page.getByRole('dialog', { name: 'Run Over' });
+  await expect(over).toBeVisible({ timeout: 5_000 });
+  const breakdown = over.locator('.run-breakdown');
+  await expect(breakdown.locator('dt')).toHaveText(['Wave', 'Score', 'Kills', 'Mode', 'Boss defeated', 'Seed']);
+  await expect(breakdown.locator('dd').nth(3)).toHaveText('Standard');
+  await expect(breakdown.locator('dd').nth(5)).toHaveText('GB7K2M');
+  await expect(over.locator('.kit-weapon')).toHaveCount(8);
+  await expect(over.locator('.run-kit .relic-chip')).toHaveCount(3);
+  for (const name of ['Play Again', 'Replay Same Seed', 'Copy Seed Link']) await expect(over.getByRole('button', { name, exact: true })).toBeVisible();
+  await expectViewportFit(page, '.menu-dead');
+  await expectZeroVerticalScroll(page);
+  const replay = over.getByRole('button', { name: 'Replay Same Seed' });
+  if (isMobile) await replay.tap(); else await replay.click();
+  await expect(page.locator('[data-hud="wave"]')).toHaveText('Wave 1');
+  if (isMobile) await page.getByRole('button', { name: 'Pause' }).tap();
+  else await page.keyboard.press('Escape');
+  await expect(page.locator('.pause-seed')).toHaveText('Seed GB7K2M');
+  if (isMobile) await page.getByRole('button', { name: 'Resume' }).tap();
+  else await page.keyboard.press('Escape');
+
+  // Wave 10 victory: the same card plus Continue Endless, the boss record, and the saved best boss.
+  await page.evaluate(() => window.__gridbreakEnd!('victory'));
+  const victory = page.getByRole('dialog', { name: 'Victory' });
+  await expect(victory).toBeVisible();
+  await expect(victory.locator('.run-breakdown dd').nth(4)).toHaveText('W10 Juggernaut');
+  await expect(victory.getByRole('button', { name: 'Continue Endless' })).toBeVisible();
+  await expectViewportFit(page, '.menu-victory');
+  await expectZeroVerticalScroll(page);
+  const saved = await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? 'null'), saveKey);
+  expect(saved.bestBoss).toEqual({ standard: 10, hardcore: 0 });
 });
 
 test('sells a weapon at full inventory, verifies two-stage zero-scroll Armory, boss bar, and wave-start frame budget', async ({ page, isMobile }) => {

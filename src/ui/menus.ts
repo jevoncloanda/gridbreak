@@ -1,17 +1,40 @@
+import { bossMilestoneLabel } from '../engine/data/bosses';
 import { DIFFICULTIES, STARTING_WEAPONS, type StartingWeapon } from '../engine/data/difficulty';
 import { RELIC_TIER_COLOR, RELICS } from '../engine/data/relics';
+import { WEAPONS } from '../engine/data/weapons';
 import type { Difficulty, GameState, RelicId, Tier } from '../engine/types';
 import { WEAPON_COLOR } from '../render/sprites';
 import { runScore, type SaveData } from '../storage/save';
 import { gunArt } from './gun-art';
+import { copySeedButton } from './share';
 
 type View = 'title' | 'pause' | 'dead' | 'victory';
 type Actions = {
   play: () => void; resume: () => void; restart: () => void;
   mute: () => void; shake: () => void; endless: () => void;
+  /** Starts today's Daily Challenge seed. */
+  daily: () => void;
+  /** Drops a shared `?seed=` lock so Play draws random maps again. */
+  clearSeed: () => void;
+  /** Post-run: a new random seed, or the run's own seed again. */
+  playAgain: () => void; replay: () => void;
   loadout: (choice: { weapon: StartingWeapon } | { difficulty: Difficulty }) => void;
 };
 type ButtonAction = Exclude<keyof Actions, 'loadout'>;
+
+/** What the menus need to know about seeds; the host owns the clock and the URL. */
+export interface SeedInfo {
+  /** The current or last run's seed code. */
+  code: string;
+  /** The Daily Challenge date of that run, or null for a normal run. */
+  daily: string | null;
+  /** A `?seed=` code locked on the title screen, or null for random maps. */
+  shared: string | null;
+  /** Today's UTC date and its Daily Challenge code. */
+  today: string; todayCode: string;
+  /** Shareable link for the current run's seed. */
+  link: () => string;
+}
 
 const content: Record<View, { title: string; caption: string; eyebrow: string }> = {
   title: { title: 'GRIDBREAK', eyebrow: 'Compound Defense', caption: 'Hold the compound for ten waves. Spend Salvage at the Armory between waves. Take down the Juggernaut.' },
@@ -82,8 +105,78 @@ function loadoutPicker(save: SaveData, actions: Actions): HTMLElement {
   return form;
 }
 
-export function showMenu(root: HTMLElement, view: View, state: GameState, save: SaveData, loading: boolean, actions: Actions, installButton?: HTMLButtonElement): void {
-  const { title, caption, eyebrow } = content[view];
+function summaryList(entries: [string, string | number, string?][], className: string): HTMLDListElement {
+  const summary = el('dl', className);
+  for (const [label, value, sub] of entries) {
+    const entry = el('div');
+    entry.append(el('dt', undefined, label), el('dd', undefined, String(value)));
+    if (sub !== undefined) entry.append(el('dd', 'stat-sub', sub));
+    summary.append(entry);
+  }
+  return summary;
+}
+
+/** Shared-seed badge or random-map note, plus the Daily Challenge entry, on the title screen. */
+function seedBar(save: SaveData, seed: SeedInfo, button: (key: ButtonAction, label: string) => HTMLButtonElement): HTMLElement {
+  const bar = el('div', 'seed-bar');
+  const left = el('div', 'seed-current');
+  if (seed.shared) {
+    const badge = el('span', 'seed-badge', 'Shared Seed: ');
+    badge.append(el('strong', undefined, seed.shared));
+    badge.setAttribute('data-seed', seed.shared);
+    left.append(badge, button('clearSeed', 'Clear / Random'));
+  } else {
+    left.append(el('span', 'seed-note', 'Random map each run'));
+  }
+  const daily = button('daily', 'Daily Challenge');
+  daily.classList.add('daily-button');
+  daily.append(el('span', 'daily-code', `${seed.today} · ${seed.todayCode}`));
+  const best = save.dailyBest?.date === seed.today ? save.dailyBest.wave : 0;
+  const right = el('div', 'seed-daily');
+  right.append(daily, el('span', 'daily-best', best ? `Today’s best: Wave ${best}` : 'No Daily run yet today'));
+  bar.append(left, right);
+  return bar;
+}
+
+function runKit(state: GameState): HTMLElement {
+  const kit = el('div', 'run-kit');
+  const weapons = el('div', 'kit-weapons');
+  weapons.setAttribute('aria-label', 'Equipped weapons');
+  for (const { kind, tier } of state.player.weapons) {
+    const chip = el('span', `kit-weapon tier-${tier}`);
+    chip.style.setProperty('--weapon', WEAPON_COLOR[kind]);
+    chip.title = `${WEAPONS[kind][tier].name} Tier ${tier}`;
+    const art = el('span', 'kit-gun');
+    art.innerHTML = gunArt(kind, tier);
+    chip.append(art, el('span', 'kit-tier', `T${tier}`));
+    weapons.append(chip);
+  }
+  kit.append(weapons, relicBadges(state, 'No relics found'));
+  return kit;
+}
+
+function relicBadges(state: GameState, empty: string): HTMLElement {
+  const p = state.player;
+  const owned = Object.entries(p.relics) as [RelicId, Tier][];
+  const badges = el('div', 'relic-badges');
+  if (owned.length) {
+    for (const [id, tier] of owned) {
+      const chip = el('span', 'relic-chip', id === 'sling' ? `Tactical Sling (${p.maxWeaponSlots}/8)` : `${RELICS[id].name} T${tier}`);
+      chip.style.setProperty('--relic-tier', RELIC_TIER_COLOR[tier]);
+      badges.append(chip);
+    }
+  } else {
+    badges.append(el('span', 'muted', empty));
+  }
+  return badges;
+}
+
+export function showMenu(root: HTMLElement, view: View, state: GameState, save: SaveData, loading: boolean, actions: Actions, seed: SeedInfo, installButton?: HTMLButtonElement): void {
+  const { title, eyebrow } = content[view];
+  let { caption } = content[view];
+  const postRun = view === 'dead' || view === 'victory';
+  const difficultyName = DIFFICULTIES[state.difficulty].name;
+  if (postRun) caption = `Best wave on ${difficultyName}: ${save.bestWaveByDifficulty[state.difficulty]} · High score ${save.highScore}`;
   const panel = el('section', `panel menu-panel menu-${view}`);
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-modal', 'true');
@@ -93,39 +186,46 @@ export function showMenu(root: HTMLElement, view: View, state: GameState, save: 
   heading.id = 'menu-heading';
   header.append(el('p', 'eyebrow', eyebrow), heading, el('p', undefined, caption));
   panel.append(header);
-  if (view === 'title') panel.append(loadoutPicker(save, actions));
 
-  const summary = el('dl', 'run-summary');
-  const entries: [string, number][] = view === 'title'
-    ? [['High score', save.highScore], ['Runs', save.runs], ['Victories', save.victories], ['Kills', save.kills],
-      ['Best wave, Standard', save.bestWaveByDifficulty.standard], ['Best wave, Hardcore', save.bestWaveByDifficulty.hardcore]]
-    : [['High score', save.highScore], [`Best wave, ${DIFFICULTIES[state.difficulty].name}`, save.bestWaveByDifficulty[state.difficulty]]];
-  if (view === 'dead' || view === 'victory') entries.unshift(['Wave', state.wave], ['Score', runScore(state)]);
-  for (const [label, value] of entries) {
-    const entry = el('div');
-    entry.append(el('dt', undefined, label), el('dd', undefined, String(value)));
-    summary.append(entry);
+  const button = (key: ButtonAction, label: string, options: { primary?: boolean; pressed?: boolean } = {}) => {
+    const node = el('button', options.primary ? 'primary' : undefined, label);
+    node.type = 'button';
+    node.dataset.action = key;
+    node.dataset.focusKey = key;
+    if (options.pressed !== undefined) node.setAttribute('aria-pressed', String(options.pressed));
+    node.onclick = actions[key];
+    return node;
+  };
+
+  if (view === 'title') {
+    panel.append(loadoutPicker(save, actions));
+    const boss = (d: Difficulty) => `Boss ${bossMilestoneLabel(save.bestBoss[d]) || '—'}`;
+    panel.append(summaryList([
+      ['High score', save.highScore], ['Runs', save.runs], ['Victories', save.victories], ['Kills', save.kills],
+      ['Best wave, Standard', save.bestWaveByDifficulty.standard, boss('standard')],
+      ['Best wave, Hardcore', save.bestWaveByDifficulty.hardcore, boss('hardcore')],
+    ], 'run-summary lifetime'));
+    panel.append(seedBar(save, seed, button));
+  } else if (view === 'pause') {
+    panel.append(summaryList([
+      ['High score', save.highScore], [`Best wave, ${difficultyName}`, save.bestWaveByDifficulty[state.difficulty]],
+    ], 'run-summary'));
+  } else {
+    const mode = seed.daily ? `${difficultyName} · Daily` : difficultyName;
+    const breakdown = summaryList([
+      ['Wave', state.wave], ['Score', runScore(state)], ['Kills', state.kills],
+      ['Mode', mode], ['Boss defeated', bossMilestoneLabel(state.bestBossWave) || '—'], ['Seed', seed.code],
+    ], 'run-summary run-breakdown');
+    panel.append(breakdown, runKit(state));
   }
-  if (view === 'title') summary.classList.add('lifetime');
-  panel.append(summary);
+
   if (view === 'pause') {
     const p = state.player;
     const intel = el('div', 'pause-intel');
     const stats = el('p', 'pause-stats',
       `HP ${Math.ceil(p.hp)}/${p.stats.maxHp} · Armor ${Math.round(p.stats.armor)} · Speed ${Math.round(p.stats.speed)} · Crit ${Math.round(p.stats.crit * 100)}% · Slots ${p.weapons.length}/${p.maxWeaponSlots}`);
-    intel.append(stats);
-    const owned = Object.entries(p.relics) as [RelicId, Tier][];
-    const badges = el('div', 'relic-badges');
-    if (owned.length) {
-      for (const [id, tier] of owned) {
-        const chip = el('span', 'relic-chip', id === 'sling' ? `Tactical Sling (${p.maxWeaponSlots}/8)` : `${RELICS[id].name} T${tier}`);
-        chip.style.setProperty('--relic-tier', RELIC_TIER_COLOR[tier]);
-        badges.append(chip);
-      }
-    } else {
-      badges.append(el('span', 'muted', 'No Special Relics found yet — breach landmark rooms or defeat Wave 10+ bosses.'));
-    }
-    intel.append(badges);
+    const seedLine = el('p', 'pause-seed', `Seed ${seed.code}${seed.daily ? ` · Daily ${seed.daily}` : ''}`);
+    intel.append(stats, seedLine, relicBadges(state, 'No Special Relics found yet — breach landmark rooms or defeat Wave 10+ bosses.'));
     panel.append(intel);
   }
   if (view === 'title' || view === 'pause') {
@@ -133,18 +233,14 @@ export function showMenu(root: HTMLElement, view: View, state: GameState, save: 
   }
   const footer = el('footer', 'panel-actions');
   const add = (key: ButtonAction, label: string, options: { primary?: boolean; pressed?: boolean } = {}) => {
-    const button = el('button', options.primary ? 'primary' : undefined, label);
-    button.type = 'button';
-    button.dataset.action = key;
-    button.dataset.focusKey = key;
-    if (options.pressed !== undefined) button.setAttribute('aria-pressed', String(options.pressed));
-    button.onclick = actions[key];
-    footer.append(button);
-    return button;
+    const node = button(key, label, options);
+    footer.append(node);
+    return node;
   };
   if (view === 'title') {
     const play = add('play', 'Play', { primary: true });
     play.disabled = loading;
+    for (const node of panel.querySelectorAll<HTMLButtonElement>('.daily-button')) node.disabled = loading;
     if (loading) {
       play.setAttribute('aria-busy', 'true');
       const status = el('p', 'menu-loading', 'Loading arena art');
@@ -152,9 +248,17 @@ export function showMenu(root: HTMLElement, view: View, state: GameState, save: 
       panel.append(status);
     }
   }
-  if (view === 'pause') add('resume', 'Resume', { primary: true });
-  if (view === 'victory') add('endless', 'Continue Endless', { primary: true });
-  if (view !== 'title') add('restart', 'Restart', { primary: view === 'dead' });
+  if (view === 'pause') {
+    add('resume', 'Resume', { primary: true });
+    add('restart', 'Restart');
+    footer.append(copySeedButton('Copy Seed', seed.link));
+  }
+  if (postRun) {
+    if (view === 'victory') add('endless', 'Continue Endless', { primary: true });
+    add('playAgain', 'Play Again', { primary: view === 'dead' });
+    add('replay', 'Replay Same Seed');
+    footer.append(copySeedButton('Copy Seed Link', seed.link));
+  }
   add('mute', 'Mute audio', { pressed: save.muted });
   add('shake', 'Screen shake', { pressed: save.shake });
   panel.append(footer);

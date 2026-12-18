@@ -50,6 +50,8 @@ export interface GameState {
   wave: number; time: number; spawnClock: number; nextId: number; won: boolean; bossDefeated: boolean; bossSpawned?: boolean;
   waveModifier?: WaveModifier; objective?: WaveObjective;
   difficulty: Difficulty; kills: number;
+  /** Highest boss wave defeated this run (0 for none); see `bossMilestoneLabel`. */
+  bestBossWave: number;
   /** Camera half-extents in world units, reported by the host; spawns land just outside this. */
   view?: { halfWidth: number; halfHeight: number };
 }

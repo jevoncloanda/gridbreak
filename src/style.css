@@ -852,3 +852,73 @@ button > .button-label + .cost { margin-inline-start: .3rem; }
   .menu-title .choice-role { font-size: .64rem; }
   .menu-title .lifetime dt { line-height: 1.2; }
 }
+
+/* ---------- Seeds, Daily Challenge and Run Breakdown ---------- */
+
+.seed-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem .75rem;
+  margin-top: .75rem;
+  padding: .4rem .55rem;
+  border: 1px dashed var(--line);
+  border-radius: .45rem;
+  background: rgba(16, 20, 26, .55);
+  font-size: .8rem;
+}
+.seed-current, .seed-daily { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; min-width: 0; }
+.seed-note, .daily-best { color: var(--soft); }
+.seed-badge {
+  padding: .14rem .5rem;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--raised));
+  color: var(--ink);
+  font-weight: 750;
+  white-space: nowrap;
+}
+.seed-badge strong { color: var(--accent); font-variant-numeric: tabular-nums; letter-spacing: .06em; }
+.seed-bar button, .copy-seed { min-height: 32px; padding: .2rem .6rem; font-size: .8rem; white-space: nowrap; }
+.daily-button { display: inline-flex; align-items: baseline; gap: .45rem; border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); font-weight: 800; }
+.daily-code { color: var(--soft); font-weight: 650; font-size: .72rem; font-variant-numeric: tabular-nums; }
+.run-summary .stat-sub { margin-top: .1rem; font-size: .7rem; font-weight: 650; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pause-seed { font-size: .76rem; color: var(--soft); font-variant-numeric: tabular-nums; }
+.seed-link { min-width: 0; width: min(22rem, 100%); padding: .3rem .45rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--raised); color: var(--ink); font: inherit; font-size: .75rem; }
+
+.menu-dead, .menu-victory { width: min(100%, 44rem); }
+.run-breakdown { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: .85rem; }
+.run-breakdown dd { font-size: 1.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.run-kit { display: grid; gap: .4rem; margin-top: .6rem; }
+.kit-weapons { display: flex; flex-wrap: wrap; gap: .3rem; }
+.kit-weapon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  height: 1.9rem;
+  padding: .1rem .35rem .1rem .25rem;
+  border: 1px solid color-mix(in srgb, var(--tier, var(--line)) 60%, transparent);
+  border-radius: .4rem;
+  background: color-mix(in srgb, var(--tier, var(--line)) 9%, var(--raised));
+}
+.kit-gun { display: block; width: 2.9rem; height: 1.35rem; color: var(--weapon); }
+.kit-tier { font-size: .62rem; font-weight: 850; color: var(--tier, var(--soft)); letter-spacing: .04em; }
+
+@media (min-width: 701px) {
+  .menu-title > .seed-bar { grid-column: 1 / -1; margin: 0; }
+}
+@media (max-height: 520px) {
+  .seed-bar { margin-top: .35rem; padding: 0; border: 0; background: none; font-size: .72rem; gap: .25rem .5rem; }
+  .panel.menu-title { padding-block: .45rem; }
+  .seed-bar button, .copy-seed { min-height: 28px; padding: .12rem .5rem; font-size: .74rem; }
+  .run-summary .stat-sub { font-size: .6rem; margin-top: 0; }
+  .menu-title > .muted { display: none; }
+  .run-breakdown { margin-top: .4rem; }
+  .run-breakdown dd { font-size: .92rem; }
+  .run-kit { margin-top: .35rem; gap: .28rem; }
+  .kit-weapon { height: 1.5rem; }
+  .kit-gun { width: 2.3rem; height: 1.05rem; }
+  .menu-dead > header > p:last-child, .menu-victory > header > p:last-child { font-size: .78rem; }
+}
