@@ -1,0 +1,44 @@
+import { expect, it } from 'vitest';
+import { mulberry32 } from '../rng';
+import { ARENA, createGame, step } from '../sim';
+import { SpatialHash } from '../spatial';
+import type { Enemy } from '../types';
+const still = { move: { x: 0, y: 0 } };
+function contact(x: number, y: number): Enemy {
+  return { id: 1, kind: 'swarmer', x, y, radius: 12, hp: 10, damage: 60, speed: 0, spawnTime: 0, slow: 0,
+    impulse: { x: 0, y: 0 }, actionTime: 0, chargeTell: 0, chargeTime: 0, chargeHeading: { x: 0, y: 0 } };
+}
+it('replays seeded random sequences', () => {
+  const sample = (seed: number) => { const rng = mulberry32(seed); return Array.from({ length: 32 }, () => rng.next()); };
+  expect(sample(7)).toEqual(sample(7));
+  expect(sample(7)).not.toEqual(sample(8));
+  expect(sample(7).every(n => n >= 0 && n < 1)).toBe(true);
+});
+it('queries exact circle overlaps across cell boundaries', () => {
+  const grid = new SpatialHash(16), hit = { x: -17, y: 0, radius: 9 };
+  grid.insert(hit); grid.insert({ x: -16, y: 14, radius: 1 });
+  expect(grid.query(-6, 0, 2)).toEqual([hit]);
+  grid.clear(); expect(grid.query(-6, 0, 2)).toEqual([]);
+});
+it('clamps movement to arena by body radius', () => {
+  const s = createGame(); s.player.x = ARENA.width - 14; s.player.y = 14;
+  step(s, { move: { x: 1, y: -1 } });
+  expect([s.player.x, s.player.y]).toEqual([1586, 14]);
+});
+it('separates coincident bodies and applies contact damage', () => {
+  const s = createGame(); s.enemies.push(contact(800, 600));
+  step(s, still);
+  expect(s.player.x).toBe(826); expect(s.player.hp).toBe(99);
+});
+it('grants dash i-frames and enforces cooldown', () => {
+  const s = createGame(); s.enemies.push(contact(814, 600));
+  step(s, { ...still, dash: true }); expect(s.player.hp).toBe(100);
+  for (let i = 1; i < 11; i++) step(s, still);
+  expect(s.player.dashTime).toBe(0);
+  s.enemies[0].x = s.player.x; step(s, { ...still, dash: true });
+  expect(s.player.hp).toBe(99); expect(s.player.dashTime).toBe(0);
+  s.enemies.length = 0;
+  for (let i = 12; i < 150; i++) step(s, still);
+  expect(s.player.dashCooldown).toBe(0);
+  step(s, { ...still, dash: true }); expect(s.player.dashTime).toBeGreaterThan(0);
+});

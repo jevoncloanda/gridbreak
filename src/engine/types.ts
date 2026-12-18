@@ -1,0 +1,17 @@
+import type { Random } from './rng';
+export interface Vec { x: number; y: number }
+export interface Body extends Vec { radius: number }
+export interface Stats { maxHp: number; speed: number; armor: number; dodge: number; crit: number; damage: number; haste: number; regen: number }
+export type WeaponId = 'pulse' | 'scatter' | 'arc' | 'rail' | 'cryo' | 'coil';
+export type Tier = 1 | 2 | 3 | 4;
+export interface Weapon { kind: WeaponId; tier: Tier; cooldown: number }
+export interface Player extends Body { hp: number; stats: Stats; dashTime: number; dashCooldown: number; heading: Vec; weapons: Weapon[]; scrap: number; xp: number; level: number }
+export type EnemyId = 'swarmer' | 'brute' | 'spitter' | 'charger' | 'splitter' | 'apex';
+export interface Enemy extends Body { id: number; kind: EnemyId; hp: number; damage: number; speed: number; spawnTime: number; slow: number; impulse: Vec; actionTime: number; chargeTell: number; chargeTime: number; chargeHeading: Vec }
+export interface Projectile extends Body { velocity: Vec; damage: number; life: number; pierce: number; slow: number; hostile: boolean; hit: number[] }
+export interface Gem extends Body { scrap: number; xp: number }
+export type Offer = { kind: 'weapon'; weapon: WeaponId; tier: Tier; price: number } | { kind: 'item'; item: string; price: number };
+export interface Shop { slots: (Offer | null)[]; locked: boolean; rerolls: number; picks: string[]; pendingLevels: number }
+export interface InputSnapshot { move: Vec; dash?: boolean }
+export type RunPhase = 'wave' | 'shop' | 'victory' | 'dead';
+export interface GameState { rng: Random; player: Player; enemies: Enemy[]; projectiles: Projectile[]; gems: Gem[]; shop: Shop; phase: RunPhase; wave: number; time: number; spawnClock: number; nextId: number; won: boolean }
