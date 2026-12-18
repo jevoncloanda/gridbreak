@@ -22,7 +22,14 @@ export interface RelicTierBonus {
   eliteDamage?: number;
   pierce?: number;
   waveHeal?: number;
+  /** Recon Uplink: extra damage taken by the marked target. */
+  mark?: number;
 }
+
+/** Recon Uplink re-marks every this many seconds; a mark lasts MARK_DURATION. */
+export const RECON_INTERVAL = 2.5;
+export const MARK_DURATION = 3;
+export const RECON_RANGE = 900;
 
 export interface RelicDefinition {
   id: RelicId;
@@ -100,10 +107,22 @@ export const RELICS: Record<RelicId, RelicDefinition> = {
       4: { waveHeal: 0.3 },
     },
   },
+  recon_uplink: {
+    id: 'recon_uplink',
+    name: 'Recon Uplink',
+    short: 'RECON',
+    summary: 'Marks the nearest elite, medic or boss for bonus damage',
+    tiers: {
+      1: { mark: 0.2 },
+      2: { mark: 0.25 },
+      3: { mark: 0.3 },
+      4: { mark: 0.35 },
+    },
+  },
 };
 
 export const RELIC_IDS: readonly RelicId[] = [
-  'sling', 'kevlar_rig', 'reflex_chip', 'salvage_scanner', 'ap_ammo', 'auto_injector',
+  'sling', 'kevlar_rig', 'reflex_chip', 'salvage_scanner', 'ap_ammo', 'auto_injector', 'recon_uplink',
 ];
 
 /** Convenience lookup for an owned relic's current tier bonus. */

@@ -79,7 +79,13 @@ export class Hud {
     this.bossRoot = document.createElement('div');
     this.bossRoot.className = 'hud-boss';
     root.append(this.bossRoot);
-    [this.boss] = this.meter(this.bossRoot, 'Juggernaut', 'boss');
+    let bossRow: HTMLElement;
+    [this.boss, bossRow] = this.meter(this.bossRoot, 'Juggernaut', 'boss');
+    // Subtle notch at 50%: the Phase 2 threshold every boss shares.
+    const notch = document.createElement('span');
+    notch.className = 'boss-notch';
+    notch.setAttribute('aria-hidden', 'true');
+    bossRow.append(notch);
     this.bossTitle = this.bossRoot.querySelector<HTMLElement>('.meter-name')!;
     get('right').append(this.minimap.element);
   }
@@ -128,7 +134,9 @@ export class Hud {
       }
       const primary = bosses[0];
       const crown = primary.bossCrown === 2 ? '★★ ' : primary.bossCrown === 1 ? '★ ' : '';
-      text(this.bossTitle, `${crown}${primary.bossName ?? 'Juggernaut'}`);
+      const enraged = bosses.some(b => b.phase2 || b.bonded);
+      flag(this.bossRoot, 'is-phase2', enraged);
+      text(this.bossTitle, `${crown}${primary.bossName ?? 'Juggernaut'}${enraged ? ' · ENRAGED' : ''}`);
       this.boss(cur, max, `${Math.ceil(cur)} / ${Math.ceil(max)}`);
     }
     const shieldText = player.shield >= 1 ? ` +${Math.ceil(player.shield)}` : '';

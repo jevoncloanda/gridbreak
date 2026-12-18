@@ -1,4 +1,5 @@
-import type { ItemId, WeaponId } from '../engine/types';
+import { RELIC_TIER_COLOR } from '../engine/data/relics';
+import type { ItemId, RelicId, Tier, WeaponId } from '../engine/types';
 
 // Authored 24px line icons for UI glyphs, one stroke weight, coloured through currentColor.
 const svg = (body: string) =>
@@ -127,7 +128,133 @@ const ITEM_ART: Record<ItemId, string> = {
     <path d="M10 24h28" stroke="${OLIVE}" stroke-width="2"/>
     <path d="M17.5 20v4M30.5 20v4" stroke="${INK}" stroke-width="1.2"/>
     ${hi('M12 18h24')}`),
+  // Flashbang Belt: olive web belt carrying two cylindrical flash charges with steel spoons.
+  flashbang_belt: art(`
+    <path d="M4 26h40v6H4z" fill="${OLIVE}" ${o}/>
+    <path d="M4 28.5h40" stroke="${OLIVE_DARK}" stroke-width="1.4"/>
+    <rect x="21" y="25" width="6" height="8" rx="1" fill="${STEEL_LIGHT}" ${o}/>
+    <rect x="9" y="12" width="9" height="16" rx="2.5" fill="${STEEL}" ${o}/>
+    <rect x="30" y="12" width="9" height="16" rx="2.5" fill="${STEEL}" ${o}/>
+    <path d="M9 17h9M30 17h9M9 22h9M30 22h9" stroke="${STEEL_DARK}" stroke-width="1.2"/>
+    <path d="M17 9l4-3 1 7M38 9l4-3 1 7" fill="none" stroke="${STEEL_LIGHT}" stroke-width="2"/>
+    <circle cx="13.5" cy="9.5" r="2.4" fill="${BRASS}" ${o}/><circle cx="34.5" cy="9.5" r="2.4" fill="${BRASS}" ${o}/>
+    <path d="M24 4v4M20 6l2 2.5M28 6l-2 2.5" stroke="#fff2c2" stroke-width="1.8" stroke-linecap="round"/>
+    ${hi('M10.5 14v11M31.5 14v11')}`),
+  // Breacher Boots: heavy black boot with a steel toe cap and a splintered plank under it.
+  breacher_boots: art(`
+    <path d="M6 37l14-5 22 3-1 4H8z" fill="#8a5a32" ${o}/>
+    <path d="M14 34l4-3M28 34.5l3 3" stroke="${INK}" stroke-width="1.3"/>
+    <path d="M14 6h10l1 15 11 5c3 1 4 3 4 5v2H12l1-15z" fill="${STEEL_DARK}" ${o}/>
+    <path d="M31 24.5c4 1 7 3 7 6.5v2h-8z" fill="${STEEL_LIGHT}" ${o}/>
+    <path d="M12 31h28v3H12z" fill="${INK}"/>
+    <path d="M17 10h6M17 14h6M17 18h7" stroke="${STEEL}" stroke-width="1.6"/>
+    ${hi('M15 8v12M31.5 25.5l5 2.5')}`),
+  // EOD Blast Padding: thick segmented tan padding with a blast-burst emblem.
+  eod_padding: art(`
+    <path d="M10 8h28c2 0 3 1 3 3v24c0 2-1 3-3 3H10c-2 0-3-1-3-3V11c0-2 1-3 3-3z" fill="${TAN}" ${o}/>
+    <path d="M7 17h34M7 26h34M24 8v30" stroke="${TAN_DARK}" stroke-width="1.6"/>
+    <circle cx="24" cy="21.5" r="7.5" fill="${OLIVE_DARK}" ${o}/>
+    <path d="M24 15.5l1.6 3.8 4-1-2.4 3.4 3 2.6-4 .3-.6 4-1.6-3.7-3.7 1.6 1.7-3.7-3.6-1.9 4-.6z" fill="#f0a63a" stroke="${INK}" stroke-width=".9" stroke-linejoin="round"/>
+    ${hi('M9.5 11v22M10 10h12')}`),
+  // Adrenaline Rig: chest harness with a vial of red adrenaline and a pulse line.
+  adrenaline_rig: art(`
+    <path d="M14 5l4 10M34 5l-4 10" stroke="${OLIVE_DARK}" stroke-width="3" stroke-linecap="round"/>
+    <path d="M9 15h30v18c0 3-2 5-5 5H14c-3 0-5-2-5-5z" fill="${OLIVE}" ${o}/>
+    <rect x="19" y="13" width="10" height="22" rx="3" fill="${STEEL}" ${o}/>
+    <rect x="21.5" y="18" width="5" height="14" rx="1.5" fill="#d43a3a"/>
+    <rect x="21" y="10" width="6" height="4" rx="1" fill="${STEEL_LIGHT}" ${o}/>
+    <path d="M10 26h4l2-4 3 8 2-4" fill="none" stroke="#ff6b6b" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M29 26h3l2-4 2 6h3" fill="none" stroke="#ff6b6b" stroke-width="1.6" stroke-linejoin="round"/>
+    ${hi('M20.5 15v18')}`),
+  // Point-Blank Choke: a stubby flared shotgun choke tube with port slots and a short-range bracket.
+  point_blank: art(`
+    <path d="M6 18h20l10-5v22l-10-5H6z" fill="${STEEL}" ${o}/>
+    <path d="M6 18h20v12H6z" fill="${STEEL_DARK}" ${o}/>
+    <path d="M10 21h3v6h-3zM16 21h3v6h-3z" fill="${INK}"/>
+    <ellipse cx="36" cy="24" rx="2.4" ry="11" fill="${STEEL_LIGHT}" ${o}/>
+    <ellipse cx="36" cy="24" rx="1.2" ry="6" fill="${INK}"/>
+    <path d="M40 15v18M40 15h3M40 33h3" stroke="${BRASS}" stroke-width="1.8" stroke-linecap="round"/>
+    ${hi('M8 19.5h16M27 15.5l7-3')}`),
 };
+
+/*
+ * Special Relic art: the same layered 48x48 style. `tier` is the tier colour and marks
+ * trim, so a relic chip reads its tier at a glance.
+ */
+const RELIC_ART: Record<RelicId, (tier: string) => string> = {
+  // Tactical Sling: angled olive nylon strap, steel quick-release clip, carabiner ring.
+  sling: t => art(`
+    <path d="M6 34L36 8l5 5-30 26z" fill="${OLIVE}" ${o}/>
+    <path d="M11 32l4-3.5M17 27l4-3.5M23 22l4-3.5M29 17l4-3.5" stroke="${OLIVE_DARK}" stroke-width="2"/>
+    <rect x="18" y="17" width="10" height="12" rx="2" transform="rotate(-41 23 23)" fill="${STEEL_LIGHT}" ${o}/>
+    <rect x="21" y="21" width="4" height="4" transform="rotate(-41 23 23)" fill="${t}"/>
+    <circle cx="35" cy="34" r="6.5" fill="none" stroke="${INK}" stroke-width="4.2"/>
+    <circle cx="35" cy="34" r="6.5" fill="none" stroke="${STEEL_LIGHT}" stroke-width="2.2"/>
+    ${hi('M8 32l27-23.5')}`),
+  // Kevlar Rig: layered plate carrier, MOLLE stripes, ceramic shoulder pads.
+  kevlar_rig: t => art(`
+    <path d="M12 9l7-3h10l7 3 2 31H10z" fill="${TAN}" ${o}/>
+    <path d="M14 20h20M14 25h20M14 30h20M14 35h20" stroke="${TAN_DARK}" stroke-width="2"/>
+    <path d="M18 20v15M24 20v15M30 20v15" stroke="${TAN}" stroke-width="1.4"/>
+    <rect x="6" y="7" width="9" height="10" rx="3" fill="#d8d2c2" ${o}/>
+    <rect x="33" y="7" width="9" height="10" rx="3" fill="#d8d2c2" ${o}/>
+    <rect x="20" y="11" width="8" height="5" rx="1" fill="${t}" ${o}/>
+    ${hi('M14 11h20')}`),
+  // Reflex Chip: matte PCB with gold edge pins and a glowing cyan core.
+  reflex_chip: t => art(`
+    <path d="M14 5v5M20 5v5M26 5v5M32 5v5M14 38v5M20 38v5M26 38v5M32 38v5M5 14h5M5 20h5M5 26h5M5 32h5M38 14h5M38 20h5M38 26h5M38 32h5" stroke="${BRASS}" stroke-width="2.2"/>
+    <rect x="9" y="9" width="30" height="30" rx="3" fill="#1c2a24" ${o}/>
+    <path d="M13 16h6v-3M35 32h-6v3M13 32h4" fill="none" stroke="#2f5546" stroke-width="1.3"/>
+    <rect x="17" y="17" width="14" height="14" rx="2" fill="#0b1b24" ${o}/>
+    <rect x="20" y="20" width="8" height="8" rx="1" fill="#38d6ff"/>
+    <rect x="22" y="22" width="4" height="4" fill="#d9f7ff"/>
+    <rect x="12" y="34" width="5" height="2" fill="${t}"/>`),
+  // Salvage Scanner: rugged handheld radar, green and amber sweep screen, stub antenna.
+  salvage_scanner: t => art(`
+    <path d="M32 4v9" stroke="${STEEL_DARK}" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="32" cy="4" r="2.4" fill="${t}" ${o}/>
+    <rect x="10" y="11" width="28" height="31" rx="5" fill="${OLIVE_DARK}" ${o}/>
+    <rect x="14" y="15" width="20" height="16" rx="2" fill="#0d1d14" ${o}/>
+    <circle cx="24" cy="23" r="6" fill="none" stroke="#2e7d4f" stroke-width="1.2"/>
+    <path d="M24 23l5-4" stroke="#4ade80" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="27" cy="21" r="1.4" fill="#fbbf24"/>
+    <circle cx="17" cy="37" r="2" fill="${STEEL_LIGHT}"/><circle cx="24" cy="37" r="2" fill="${STEEL_LIGHT}"/><circle cx="31" cy="37" r="2" fill="${STEEL_LIGHT}"/>
+    ${hi('M12 14v24')}`),
+  // AP Ammo Box: open dark steel box of brass rounds with black steel penetrator tips.
+  ap_ammo: t => art(`
+    ${round(12, 6, 20, '#1b1d21')}${round(20, 6, 20, '#1b1d21')}${round(28, 6, 20, '#1b1d21')}${round(36, 6, 20, '#1b1d21')}
+    <path d="M5 22h38v18H5z" fill="${STEEL}" ${o}/>
+    <path d="M5 26h38" stroke="${STEEL_DARK}" stroke-width="1.6"/>
+    <rect x="14" y="30" width="20" height="5" rx="1" fill="${t}" ${o}/>
+    ${hi('M7 24v14')}`),
+  // Auto-Injector: dual-cartridge rig with an emerald fluid gauge and steel plunger.
+  auto_injector: t => art(`
+    <path d="M22 4h4v8h-4z" fill="${STEEL_LIGHT}" ${o}/>
+    <rect x="17" y="3" width="14" height="3.5" rx="1" fill="${STEEL_LIGHT}" ${o}/>
+    <rect x="12" y="12" width="10" height="24" rx="3" fill="${STEEL}" ${o}/>
+    <rect x="26" y="12" width="10" height="24" rx="3" fill="${STEEL}" ${o}/>
+    <rect x="14.5" y="17" width="5" height="16" rx="1.5" fill="#10b981"/>
+    <rect x="28.5" y="21" width="5" height="12" rx="1.5" fill="#10b981"/>
+    <rect x="9" y="34" width="30" height="7" rx="2" fill="${STEEL_DARK}" ${o}/>
+    <circle cx="34" cy="37.5" r="1.8" fill="${t}"/>
+    ${hi('M14 14v20M28 14v20')}`),
+  // Recon Uplink: compact comm transceiver, folding antenna, gold target reticle diamond.
+  recon_uplink: t => art(`
+    <path d="M14 13L6 3" stroke="${INK}" stroke-width="3.4" stroke-linecap="round"/>
+    <path d="M14 13L6 3" stroke="${STEEL_LIGHT}" stroke-width="1.6" stroke-linecap="round"/>
+    <rect x="9" y="12" width="26" height="29" rx="4" fill="${OLIVE_LIGHT}" ${o}/>
+    <rect x="13" y="16" width="18" height="9" rx="1.5" fill="#11181c" ${o}/>
+    <path d="M15 20.5h9" stroke="#7cc7a4" stroke-width="1.6"/>
+    <circle cx="16" cy="34" r="2" fill="${STEEL_DARK}"/><circle cx="22" cy="34" r="2" fill="${STEEL_DARK}"/><circle cx="28" cy="34" r="2" fill="${STEEL_DARK}"/>
+    <path d="M38 6l6 6-6 6-6-6z" fill="#facc15" ${o}/>
+    <circle cx="38" cy="12" r="1.6" fill="${t === '#facc15' ? INK : t}"/>
+    ${hi('M11 15v23')}`),
+};
+
+/** A relic's shaded icon tinted with its tier colour. */
+export function relicIcon(relic: RelicId, tier: Tier): string {
+  return RELIC_ART[relic](RELIC_TIER_COLOR[tier]);
+}
 
 /**
  * Optional raster overrides, e.g. `./assets/items/plating.png`. Empty today: add an entry
@@ -151,6 +278,9 @@ export const WEAPON_GLYPHS: Record<WeaponId, string> = {
   rail: svg('<path d="M2 12h20"/><path d="M5 8v8M19 9l3 3-3 3"/>'),
   cryo: svg('<path d="M12 2v20M3.3 7l17.4 10M20.7 7 3.3 17"/><path d="m9.5 3.5 2.5 2 2.5-2M9.5 20.5l2.5-2 2.5 2"/>'),
   coil: svg('<circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="9.5" opacity=".55"/>'),
+  thermite: svg('<path d="M12 3c3 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-5 3-7 1 2 2 3 3 3 0-3-1-5 0-7z"/>'),
+  axe: svg('<path d="M4 20 15 9"/><path d="M13 5c3 0 6 3 6 6l-4 1-3-3z"/>'),
+  turret: svg('<path d="M6 21l6-7 6 7M12 14v7"/><rect x="7" y="7" width="10" height="7" rx="1.5"/><path d="M17 10.5h5"/>'),
 };
 
 export const PAUSE_ICON = svg('<path d="M8.5 5v14M15.5 5v14" stroke-width="3"/>');

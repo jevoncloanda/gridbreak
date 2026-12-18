@@ -384,3 +384,66 @@ Verification: typecheck, 18 Vitest tests, the production build, and both Playwri
     - The Run Over and Victory breakdowns show an 8/8 kit, Replay Same Seed works, and `bestBoss` is saved.
   - Across the final runs, worst frame work was 0.9 ms at wave start and 3.1 ms on Dusk. With `--repeat-each=3`, the new browser tests passed 12/12.
 - **dist/:** **43 files totaling 336,285 bytes** (328.4 KiB). Vite reports 172.04 kB of JS (61.08 kB gzip) and 30.70 kB of CSS (7.25 kB gzip). `public/assets/pack/` and `wrangler.jsonc` are unchanged, and no dependencies were added.
+
+### v1.0 Gold: boss overhaul, pickup and relic art, new arsenal, tactical audio, medals
+
+- **Boss HP and knockback** (`src/engine/data/bosses.ts`): `bossHpScale(wave)` multiplies boss HP on top of the wave scale.
+  - It is 1 at W10, then 1.45 at W15, 1.6 at W20, 1.75 at W25 and 1.9 at W30.
+  - Endless (W35+) starts at 2.2 and adds 0.1 per boss.
+  - Bosses keep 15% of weapon knockback (`BOSS_KNOCKBACK`).
+- **Universal Phase 2** (`tickPhase` in `sim.ts`): each boss enters Phase 2 once, at or below 50% HP.
+  - It emits a `phase2` event and pauses for a 0.35 s telegraph ring.
+  - It then sends a shockwave that pushes a nearby player back by up to 80 + 24 units, with no damage.
+  - Phase 2 bosses get a flickering red rim. The HUD boss bar has a 50% notch and switches to an `· ENRAGED` title with a red border.
+- **Boss upgrades:**
+  - **Mortar Chief (W20):**
+    - Fires staggered salvos of 3 rings, or 5 in Phase 2. The first ring lands on the player and the rest lead along the player's velocity (new `Player.velocity`), 0.2 s apart.
+    - Each detonation leaves a 3 s `scorch` crater that burns for 14% of boss damage per second.
+    - A 5 s cooldown concussive push shoves a player who hugs the Chief, with no damage.
+    - The Chief backs away inside 280 units. It spawns with 2 Riot Shielder escorts and calls 2 more at Phase 2.
+  - **Breacher (W15):** its front shield takes 0.42x damage (a 58% cut) during charge windup and a 0.6 s recovery. Backshots and blasts bypass it. Phase 2 chains a second charge after a 0.3 s re-aim.
+  - **Packmaster (W25):** summons a Shielder and a Medic, plus a Charger when Reinforced and a Swarmer in Phase 2, with at most 6 live escorts. It takes 0.6x damage while any escort lives, and violet tether lines connect it to each escort.
+  - **Twin Enforcers (W30):** when one twin dies, the survivor heals 20% of max HP, gets a red enraged aura, and moves and fires 30% faster.
+  - **Juggernaut (W10):** Phase 2 adds the shockwave and a sweeping 3-round burst every 0.7 s. Each round deals 0.3x boss damage.
+- **Pickup and relic art** (`src/render/pickup-art.ts`, `src/ui/icons.ts`): layered Canvas floor art built from flat fills, bevel strokes and highlights, with no `shadowBlur`, gradients or per-frame allocations.
+  - **Consumables:** the medkit is a hard-shell trauma case with latches and a recessed red cross. Overclock is an angled auto-injector with a glowing cyan chamber. The Salvage cache is a brass parts tin with clasps and a stencil stripe. The Supply Crate is an olive drop case with steel brackets and amber latches.
+  - **Relics:** all 7 relics have matching floor drawings inside their tier hexagon, plus 48 x 48 SVGs (`relicIcon`) that now appear in the Armory, Pause and Run Breakdown relic chips.
+- **New weapons** (`src/engine/data/weapons.ts`, `combat.ts`). Each has Armory SVG art, a rig model, a glyph and a synth cue.
+
+| Weapon | ID | Behaviour (T1 → T4) |
+|---|---|---|
+| Thermite Launcher | `thermite` | Canister (half damage on impact) leaves a 66-82 radius burning patch for 3.5 s, 15-40 burn/s; bypasses shield fronts; pool capped at 10, cleared at wave end |
+| Breaching Axe | `axe` | 140° cleave, 128-144 reach, 22-60 damage to every enemy in the arc through Riot Shields; instantly smashes doors and crates in the arc |
+| Auto-Turret Rig | `turret` | Deploys one sentry per equipped rig (10 s life, redeploy 10.5-9 s); 9-22 damage rounds every 0.3-0.24 s at the nearest visible enemy within 380; cleared at wave end |
+
+- **Trigger items** (`ITEM_TRIGGERS` in `items.ts`). They are sold at the Armory only; level-up picks stay flat stat upgrades, which kept bot balance healthy.
+  - **Flashbang Belt:** a dash drops a flash behind the player that stuns non-boss enemies within 125 for 0.45 s and slows them for 1.2 s.
+  - **Breacher Boots:** breaking a door gives +25% speed and +25% fire rate for 2.5 s.
+  - **EOD Blast Padding:** takes 0.55x damage (a 45% cut) from explosive sources: Bombers, Grenadiers, mortars and scorch craters. Barrels never hurt the player.
+  - **Adrenaline Rig:** below 35% HP, +25% fire rate and an 18% chance per kill to restore 1 HP, at most once per 0.6 s.
+  - **Point-Blank Choke:** direct weapon hits deal +25% within 190 and -15% beyond 360.
+- **Recon Uplink relic** (`recon_uplink`, found only, biased toward the Precinct and Warehouse): every 2.5 s it marks the nearest elite, HVT, Field Medic or boss within 900 for 3 s. The marked target takes +20% / +25% / +30% / +35% damage and shows a gold diamond with corner ticks.
+- **World polish** (`world-art.ts`, baked into chunks only):
+  - **Grain:** four seeded 128 x 128 noise tiles, used as world-anchored patterns: asphalt aggregate plus hashed hairline cracks on streets, speckle on sidewalks and concrete slabs, and wood grain on plank floors.
+  - **Tile bevels:** tile, sterile and slate floors get light and dark bevel lines.
+  - **Ambient occlusion:** soft 16- and 8-unit dark strokes around walls, cars, counters and tables leave a tight contact band.
+  - **Effects:** cleave arcs, Phase 2 pulses, turret sparks, ember craters and Thermite patches.
+- **Audio** (`src/audio/synth.ts`, Web Audio only): separate SFX and Music gain buses feed the existing limiter.
+  - **Music:** a procedural, 0.2 s look-ahead tension pulse with three modes. Calm (84 BPM) plays on the title, Pause and Armory. Combat (112 BPM) adds four-on-the-floor kicks and hats. Tense (126 BPM, eighth kicks, sixteenth hats, octave bass) plays in a wave's last 10 s and while any boss is in Phase 2 or bonded.
+  - **Readability cues:** Marksman lock whine, a mortar whistle 0.45 s before impact, a Phase 2 klaxon, a heartbeat below 25% HP (at most every 0.85 s), and brass clinks after MP5, AK and M870 shots.
+  - **Foley:** a bolt-rack clack on weapon buys, a lock-in chord on Tier 3-4 merges and upgrades, chimes for relics and medals, and a sentry tick.
+  - **Volume:** Pause has SFX and Music sliders. The HUD mute still silences both.
+- **Medals** (`src/engine/data/badges.ts`, `earnedBadges`). There are eight: Compound Cleared, Hardcore Veteran, Counter-Battery (any Mortar Chief), Twin Slayer, Fully Loaded (8/8), Gold Standard (any Tier 4 relic), Door Kicker (12 doors or crates in one run, `GameState.propsBroken`), and Daily Operator (clear Wave 10 on a Daily run).
+  - **When they unlock:** medals are checked every 0.5 s of game time, at wave end and after Armory changes.
+  - **Display:**
+    - A medal earned mid-run shows a slim top `BADGE UNLOCKED: …` toast that does not block input.
+    - The Run Breakdown lists the medals earned that run.
+    - The title has a **Medals (X/8)** button that opens a zero-scroll drawer. Each locked medal shows as a muted silhouette with its unlock condition.
+- **`gridbreak_save_v1` additions** (additive): `badges: BadgeId[]`, deduplicated, with unknown or corrupt entries dropped; `sfxVolume` (default 0.8) and `musicVolume` (default 0.45), clamped to [0, 1] and rounded to 0.01.
+- **Test hook:** with `?testWaveDuration`, `?testOffers=1` stocks the first Armory with Thermite, Turret, Adrenaline Rig and Breacher Boots so the layout check covers them.
+- **Balance:** the 50-run Standard bot suite averaged wave **9.76**, with **22/50** Wave 10 wins and **50/50** runs past Wave 3, in 5.1 s. Late-shop buy-out surplus was **0/188 (0%)** on Standard and **4/143 (2.8%)** on Hardcore. New trigger items in level-up picks had dropped bot wins to 11-15/50, which is why picks stay stat-only.
+- **Verification:**
+  - `npx tsc --noEmit` and `npm run build` passed.
+  - `npx vitest run --reporter=dot` passed **141 tests in 17 files**. The new `gold.test.ts` (24 tests) covers Phase 2, boss HP and knockback, Mortar Chief salvos, craters, push and escorts, the Breacher front shield and chained charge, the Packmaster tether and mixed escorts, the Twin bond, all 3 weapons, all 5 trigger items, Recon marking and medal conditions. The save tests cover `badges` and volume migration.
+  - `npx playwright test --reporter=list` passed **23 tests**, with the portrait-only test skipped on desktop. New checks cover the Medals drawer (open, close, Esc, zero scroll), the Pause sliders persisting to the save, new-arsenal and trigger-item cards fitting the 8/8 Armory with unbroken labels, relic chip icons, and medals plus the toast on Victory. Worst frame work was 1.6 ms at wave start and 2.0 ms on Dusk.
+- **dist/:** **43 files totaling 385,397 bytes** (376.4 KiB). Vite reports 216.96 kB of JS (75.18 kB gzip) and 34.89 kB of CSS (8.02 kB gzip). `public/assets/pack/` (36 sprites plus `License.txt`) and `wrangler.jsonc` are unchanged, and no dependencies were added.

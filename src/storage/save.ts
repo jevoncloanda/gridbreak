@@ -1,3 +1,4 @@
+import { isBadgeId, type BadgeId } from '../engine/data/badges';
 import { bossMilestoneRank } from '../engine/data/bosses';
 import { DIFFICULTIES, isDifficulty, isStartingWeapon, type StartingWeapon } from '../engine/data/difficulty';
 import { isDateKey } from '../engine/seed';
@@ -20,9 +21,24 @@ export interface SaveData {
   bestBoss: Record<Difficulty, number>;
   /** Best Daily Challenge wave for one UTC date; a newer date replaces it, so it never grows. */
   dailyBest: DailyBest | null;
+  /** Permanently unlocked milestone medals, in unlock order. */
+  badges: BadgeId[];
+  /** Bus volumes in [0, 1]; `muted` still silences both. */
+  sfxVolume: number;
+  musicVolume: number;
 }
 
 export interface DailyBest { date: string; wave: number }
+export const DEFAULT_VOLUMES = { sfxVolume: 0.8, musicVolume: 0.45 } as const;
+const volume = (value: unknown, fallback: number) =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.round(Math.max(0, Math.min(1, value)) * 100) / 100 : fallback;
+
+/** Adds any not-yet-unlocked badges to the save and returns just the new ones. */
+export function unlockBadges(save: SaveData, earned: readonly BadgeId[]): BadgeId[] {
+  const fresh = earned.filter(id => !save.badges.includes(id));
+  save.badges.push(...fresh);
+  return fresh;
+}
 
 /** The key keeps its v1 name; new fields are additive and missing ones read as defaults. */
 export const SAVE_KEY = 'gridbreak_save_v1';
@@ -34,6 +50,7 @@ export function defaultSave(): SaveData {
     highScore: 0, bestWave: 0, muted: false, shake: true, runs: 0, victories: 0, kills: 0,
     bestWaveByDifficulty: { standard: 0, hardcore: 0 }, weapon: 'pulse', difficulty: 'standard',
     bestBoss: { standard: 0, hardcore: 0 }, dailyBest: null,
+    badges: [], ...DEFAULT_VOLUMES,
   };
 }
 
@@ -63,6 +80,11 @@ export function parseSave(raw: string | null): SaveData {
   for (const difficulty of difficulties) save.bestBoss[difficulty] = bossMilestoneRank(record(bestBoss[difficulty]));
   const daily = value.dailyBest && typeof value.dailyBest === 'object' ? value.dailyBest as Record<string, unknown> : null;
   if (daily && isDateKey(daily.date) && record(daily.wave) > 0) save.dailyBest = { date: daily.date, wave: record(daily.wave) };
+  if (Array.isArray(value.badges)) {
+    for (const id of value.badges) if (isBadgeId(id) && !save.badges.includes(id)) save.badges.push(id);
+  }
+  save.sfxVolume = volume(value.sfxVolume, DEFAULT_VOLUMES.sfxVolume);
+  save.musicVolume = volume(value.musicVolume, DEFAULT_VOLUMES.musicVolume);
   return save;
 }
 

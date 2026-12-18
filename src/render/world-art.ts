@@ -17,6 +17,131 @@ import type { Assets, Sprite } from './assets';
 
 type Ctx = CanvasRenderingContext2D;
 
+/*
+ * Surface grain: four tiny seeded noise tiles, built once and reused as repeating patterns.
+ * Patterns live in user space, so they stay anchored to world coordinates and meet across
+ * chunk seams. Baked into chunks only; nothing here runs per frame.
+ */
+type Grain = 'aggregate' | 'speckle' | 'woodgrain' | 'slab';
+const GRAIN_SIZE = 128;
+const grainTiles = new Map<Grain, HTMLCanvasElement>();
+const grainPatterns = new WeakMap<Ctx, Map<Grain, CanvasPattern | null>>();
+
+function grainTile(kind: Grain): HTMLCanvasElement | undefined {
+  const cached = grainTiles.get(kind);
+  if (cached) return cached;
+  if (typeof document === 'undefined') return undefined;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = GRAIN_SIZE;
+  const g = canvas.getContext('2d');
+  if (!g) return undefined;
+  const image = g.createImageData(GRAIN_SIZE, GRAIN_SIZE);
+  const data = image.data;
+  const salt = kind === 'aggregate' ? 3 : kind === 'speckle' ? 5 : kind === 'woodgrain' ? 7 : 11;
+  for (let y = 0; y < GRAIN_SIZE; y++) for (let x = 0; x < GRAIN_SIZE; x++) {
+    const i = (y * GRAIN_SIZE + x) * 4;
+    const h = hash4(x, y, salt, 0x6a1);
+    let light = 0, alpha = 0;
+    if (kind === 'aggregate') {
+      // Asphalt: dense dark and pale stones.
+      if (h < 0.16) { light = 20; alpha = 70; } else if (h > 0.9) { light = 235; alpha = 46; }
+    } else if (kind === 'speckle' || kind === 'slab') {
+      // Concrete: sparser speckle; slabs also get faint broad mottling.
+      if (h < 0.06) { light = 30; alpha = 60; } else if (h > 0.96) { light = 240; alpha = 40; }
+      if (kind === 'slab' && !alpha) {
+        const m = hash4(x >> 4, y >> 4, salt, 0x6a2);
+        light = m < 0.5 ? 40 : 230; alpha = 10;
+      }
+    } else {
+      // Wood: horizontal grain streaks that wander slightly.
+      const wave = Math.sin((x + hash4(y >> 3, 0, salt, 0x6a3) * 40) * 0.09) * 1.2;
+      const line = (y + wave) % 6;
+      if (line < 0.9) { light = 30; alpha = 46 + h * 30; } else if (h > 0.97) { light = 20; alpha = 50; }
+    }
+    data[i] = data[i + 1] = data[i + 2] = light;
+    data[i + 3] = alpha;
+  }
+  g.putImageData(image, 0, 0);
+  grainTiles.set(kind, canvas);
+  return canvas;
+}
+
+function grain(ctx: Ctx, kind: Grain): CanvasPattern | null {
+  let map = grainPatterns.get(ctx);
+  if (!map) grainPatterns.set(ctx, map = new Map());
+  if (map.has(kind)) return map.get(kind)!;
+  const tile = grainTile(kind);
+  const pattern = tile ? ctx.createPattern(tile, 'repeat') : null;
+  map.set(kind, pattern);
+  return pattern;
+}
+
+/** Fills `r` with a grain pattern at the given strength. */
+function grainRect(ctx: Ctx, kind: Grain, r: Rect, alpha: number): void {
+  const pattern = grain(ctx, kind);
+  if (!pattern) return;
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = pattern;
+  ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+  ctx.globalAlpha = 1;
+}
+
+/**
+ * Wall-edge ambient occlusion: two soft dark strokes around each wall (16 then 8 units wide)
+ * leave a tight 4-8 unit contact band on the floor once the wall itself is drawn on top.
+ */
+function occlusion(ctx: Ctx, rects: readonly Rect[], strong: number): void {
+  if (!rects.length) return;
+  ctx.lineJoin = 'round';
+  for (const [width, alpha] of [[16, strong * 0.45], [8, strong]] as const) {
+    ctx.lineWidth = width;
+    ctx.strokeStyle = `rgba(18, 16, 12, ${alpha})`;
+    ctx.beginPath();
+    for (const r of rects) ctx.rect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+    ctx.stroke();
+  }
+}
+
+/** Faint hairline cracks scattered along a street, from coordinate hashes. */
+function roadCracks(ctx: Ctx, r: Road): void {
+  const dx = r.bx - r.ax, dy = r.by - r.ay, length = Math.hypot(dx, dy);
+  if (length < 1) return;
+  const ux = dx / length, uy = dy / length, half = r.width / 2 - 14;
+  ctx.beginPath();
+  for (let s = 60; s < length; s += 170) {
+    const h = hash(Math.round(r.ax + ux * s), Math.round(r.ay + uy * s), 91);
+    if (h < 0.45) continue;
+    const off = (h - 0.7) * 2 * half;
+    let x = r.ax + ux * s - uy * off, y = r.ay + uy * s + ux * off;
+    ctx.moveTo(x, y);
+    for (let k = 0; k < 4; k++) {
+      const a = Math.atan2(uy, ux) + (hash(k, s, h * 1000) - 0.5) * 2.2;
+      x += Math.cos(a) * 16; y += Math.sin(a) * 16;
+      ctx.lineTo(x, y);
+    }
+  }
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(30, 30, 30, 0.32)';
+  ctx.stroke();
+}
+
+/** Light top-left and dark bottom-right bevel per tile, reading as shallow grout channels. */
+function tileBevels(ctx: Ctx, r: Rect, size: number): void {
+  ctx.beginPath();
+  for (let y = r.y0; y < r.y1; y += size) for (let x = r.x0; x < r.x1; x += size) {
+    ctx.moveTo(x + 1.5, y + size - 1.5); ctx.lineTo(x + 1.5, y + 1.5); ctx.lineTo(x + size - 1.5, y + 1.5);
+  }
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.stroke();
+  ctx.beginPath();
+  for (let y = r.y0; y < r.y1; y += size) for (let x = r.x0; x < r.x1; x += size) {
+    ctx.moveTo(x + size - 1.5, y + 1.5); ctx.lineTo(x + size - 1.5, y + size - 1.5); ctx.lineTo(x + 1.5, y + size - 1.5);
+  }
+  ctx.strokeStyle = 'rgba(40, 44, 44, 0.18)';
+  ctx.stroke();
+}
+
 export const PALETTE = {
   grass: '#7b8757', grassDark: '#6c784b', grassLight: '#8b9765',
   dirt: '#b7a17b', dirtDark: '#a48d68', lawn: '#86955e',
@@ -99,8 +224,22 @@ function roads(ctx: Ctx, list: readonly Road[]): void {
     line(r); ctx.strokeStyle = PALETTE.dirt; ctx.lineWidth = r.width; ctx.stroke();
   }
   for (const r of list) if (r.kind === 'street') { line(r); ctx.strokeStyle = PALETTE.sidewalk; ctx.lineWidth = r.width + 120; ctx.stroke(); }
+  const speckle = grain(ctx, 'speckle'), aggregate = grain(ctx, 'aggregate');
+  if (speckle) {
+    ctx.globalAlpha = 0.55;
+    for (const r of list) if (r.kind === 'street') { line(r); ctx.strokeStyle = speckle; ctx.lineWidth = r.width + 120; ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  }
   for (const r of list) if (r.kind === 'street') { line(r); ctx.strokeStyle = PALETTE.curb; ctx.lineWidth = r.width + CURB_WIDTH * 2; ctx.stroke(); }
   for (const r of list) if (r.kind === 'street') { line(r); ctx.strokeStyle = PALETTE.asphalt; ctx.lineWidth = r.width; ctx.stroke(); }
+  if (aggregate) {
+    ctx.globalAlpha = 0.6;
+    for (const r of list) if (r.kind === 'street') { line(r); ctx.strokeStyle = aggregate; ctx.lineWidth = r.width; ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  }
+  ctx.lineCap = 'butt';
+  for (const r of list) if (r.kind === 'street') roadCracks(ctx, r);
+  ctx.lineCap = 'round';
   ctx.setLineDash([60, 60]);
   for (const r of list) if (r.kind === 'street') {
     line(r); ctx.strokeStyle = PALETTE.lane; ctx.globalAlpha = 0.75; ctx.lineWidth = 6; ctx.stroke();
@@ -127,6 +266,7 @@ function floor(ctx: Ctx, kind: FloorKind, r: Rect, seed: number): void {
           x += length;
         }
       }
+      grainRect(ctx, 'woodgrain', r, 0.7);
       break;
     }
     case 'tile': {
@@ -137,6 +277,7 @@ function floor(ctx: Ctx, kind: FloorKind, r: Rect, seed: number): void {
         ctx.fillStyle = (i + j) % 2 ? PALETTE.tile : PALETTE.tileAlt;
         ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
       }
+      tileBevels(ctx, r, size);
       break;
     }
     case 'concrete': {
@@ -154,6 +295,7 @@ function floor(ctx: Ctx, kind: FloorKind, r: Rect, seed: number): void {
         ctx.ellipse(r.x0 + hash(seed, i) * (r.x1 - r.x0), r.y0 + hash(i, seed) * (r.y1 - r.y0), 20 + hash(seed, i, 1) * 40, 14 + hash(seed, i, 2) * 26, 0, 0, Math.PI * 2);
         ctx.fill();
       }
+      grainRect(ctx, 'slab', r, 0.85);
       break;
     }
     case 'carpet': {
@@ -171,6 +313,7 @@ function floor(ctx: Ctx, kind: FloorKind, r: Rect, seed: number): void {
         ctx.fillStyle = (i + j) % 2 ? '#d7e7e4' : '#c6dbd7';
         ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
       }
+      tileBevels(ctx, r, size);
       break;
     }
     case 'slate': {
@@ -181,6 +324,7 @@ function floor(ctx: Ctx, kind: FloorKind, r: Rect, seed: number): void {
         ctx.fillStyle = (i + j) % 2 ? '#98a4af' : '#8894a0';
         ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
       }
+      tileBevels(ctx, r, size);
       break;
     }
   }
@@ -490,6 +634,12 @@ export function paintWorld(ctx: Ctx, view: Rect, world: World, assets: Assets | 
     for (const d of s.decor) if (d.kind !== 'rug' && d.kind !== 'parking') shadowOf(ctx, d.rect, 6);
   }
   for (const t of trees) treeShadow(ctx, t);
+
+  // Contact ambient occlusion at the base of every wall and around large fixed cover.
+  for (const s of structures) {
+    occlusion(ctx, s.walls, 0.2);
+    for (const c of s.cover) if (!c.destructibles && (c.kind === 'car' || c.kind === 'counter' || c.kind === 'table')) occlusion(ctx, c.rects, 0.12);
+  }
 
   for (const s of structures) {
     for (const d of s.decor) if (d.kind !== 'rug' && d.kind !== 'parking') decorPiece(ctx, d);

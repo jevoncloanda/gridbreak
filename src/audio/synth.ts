@@ -1,7 +1,10 @@
 import type { Surface } from '../engine/data/structures';
 import type { WeaponId } from '../engine/types';
 
-type Cue = WeaponId | Surface | 'shockwave' | 'hit' | 'crit' | 'scrap' | 'dash' | 'level' | 'hurt' | 'shop' | 'boss' | 'pickup' | 'boom';
+export type Cue = WeaponId | Surface | 'shockwave' | 'hit' | 'crit' | 'scrap' | 'dash' | 'level' | 'hurt' | 'shop' | 'boss'
+  | 'pickup' | 'boom' | 'lock' | 'whistle' | 'klaxon' | 'heartbeat' | 'clink' | 'buy' | 'merge' | 'relic' | 'sentry' | 'badge';
+/** Music intensity: calm in menus and the Armory, a driving pulse in combat, tense for Boss Phase 2 and a wave's last 10 s. */
+export type MusicMode = 'off' | 'calm' | 'combat' | 'tense';
 type Tone = readonly [
   wave: OscillatorType, from: number, to: number, duration: number, volume: number, delay?: number,
 ];
@@ -13,6 +16,9 @@ const CUES: Record<Cue, readonly Tone[]> = {
   rail: [['triangle', 670, 130, 0.06, 0.17], ['sine', 125, 44, 0.17, 0.22]],
   cryo: [['sine', 225, 82, 0.105, 0.19]],
   coil: [['triangle', 250, 70, 0.08, 0.18]],
+  thermite: [['sine', 180, 70, 0.16, 0.2], ['sawtooth', 420, 180, 0.12, 0.05, 0.04]],
+  axe: [['triangle', 900, 260, 0.07, 0.09], ['sine', 140, 60, 0.09, 0.18, 0.02]],
+  turret: [['square', 520, 320, 0.05, 0.06], ['triangle', 880, 1320, 0.08, 0.07, 0.06]],
   metal: [['sine', 1970, 1620, 0.07, 0.08], ['sine', 2760, 2445, 0.045, 0.045]],
   wood: [['triangle', 310, 104, 0.064, 0.1]],
   concrete: [['triangle', 145, 82, 0.04, 0.065]],
@@ -29,6 +35,20 @@ const CUES: Record<Cue, readonly Tone[]> = {
     ['sawtooth', 55, 34, 0.55, 0.2, 0.32]],
   pickup: [['triangle', 660, 880, 0.1, 0.14], ['sine', 990, 1320, 0.14, 0.14, 0.055]],
   boom: [['sawtooth', 120, 32, 0.26, 0.22], ['triangle', 78, 28, 0.32, 0.2, 0.02]],
+  // Readability cues.
+  lock: [['sine', 1400, 2900, 0.5, 0.05], ['sine', 2800, 5200, 0.5, 0.02]],
+  whistle: [['sine', 2300, 700, 0.42, 0.07]],
+  klaxon: [['sawtooth', 110, 104, 0.5, 0.15], ['sawtooth', 165, 156, 0.5, 0.1], ['square', 82, 78, 0.6, 0.08, 0.05]],
+  heartbeat: [['sine', 64, 42, 0.12, 0.26], ['sine', 58, 40, 0.14, 0.2, 0.2]],
+  clink: [['sine', 4200, 3900, 0.04, 0.03, 0.14], ['sine', 3600, 3300, 0.05, 0.025, 0.23]],
+  sentry: [['square', 640, 380, 0.03, 0.035]],
+  // Armory and relic foley.
+  buy: [['square', 210, 120, 0.035, 0.12], ['triangle', 1800, 900, 0.025, 0.08, 0.02], ['square', 160, 90, 0.05, 0.12, 0.11]],
+  merge: [['triangle', 220, 220, 0.3, 0.12], ['triangle', 277, 277, 0.3, 0.1, 0.03], ['triangle', 330, 330, 0.34, 0.1, 0.06],
+    ['square', 110, 70, 0.08, 0.12]],
+  relic: [['sine', 1046, 1046, 0.08, 0.1], ['sine', 1568, 1568, 0.1, 0.09, 0.08], ['square', 523, 520, 0.05, 0.04, 0.17],
+    ['sine', 2093, 2093, 0.2, 0.06, 0.2]],
+  badge: [['triangle', 659, 659, 0.12, 0.12], ['triangle', 880, 880, 0.14, 0.12, 0.09], ['sine', 1318, 1318, 0.3, 0.12, 0.18]],
 };
 
 // Minimum time between shots from equipped copies of the same weapon.
@@ -39,21 +59,47 @@ const FIRE: Partial<Record<Cue, { interval: number; noise: number; volume: numbe
   rail: { interval: 0.065, noise: 0.12, volume: 0.33, frequency: 4100 },
   cryo: { interval: 0.06, noise: 0.058, volume: 0.16, frequency: 1250 },
   coil: { interval: 0.052, noise: 0.052, volume: 0.28, frequency: 2800 },
+  thermite: { interval: 0.08, noise: 0.09, volume: 0.2, frequency: 900 },
+  axe: { interval: 0.06, noise: 0.06, volume: 0.12, frequency: 5200 },
 };
+/** Cues with their own repeat floor (seconds), e.g. the heartbeat's pace. */
+const MIN_GAP: Partial<Record<Cue, number>> = { heartbeat: 0.85, lock: 0.35, whistle: 0.12, clink: 0.09, sentry: 0.07, klaxon: 1.2 };
+const PRIORITY = new Set<Cue>(['level', 'hurt', 'shop', 'boss', 'klaxon', 'relic', 'merge', 'buy', 'badge', 'heartbeat']);
 
 const MASTER_VOLUME = 0.24;
 const MAX_VOICES = 24;
 const COMBAT_VOICE_LIMIT = 16;
+const MUSIC_VOICE_LIMIT = 14;
+export const DEFAULT_SFX_VOLUME = 0.8;
+export const DEFAULT_MUSIC_VOLUME = 0.45;
+
+/** One bar of 16 sixteenth steps per mode: bass notes (semitones above A1, or null) and drum hits. */
+interface Pattern { bpm: number; bass: readonly (number | null)[]; kick: number; hat: number; pad: number }
+const _ = null;
+const PATTERNS: Record<Exclude<MusicMode, 'off'>, Pattern> = {
+  // Bit 15 is step 0: calm thumps on beats 1 and 3, combat four on the floor, tense straight eighths.
+  calm: { bpm: 84, bass: [0, _, _, _, _, _, _, _, 7, _, _, _, _, _, 3, _], kick: 0b1000000010000000, hat: 0, pad: 0.05 },
+  combat: { bpm: 112, bass: [0, _, 0, _, _, 3, _, 0, _, _, 7, _, 5, _, 3, _], kick: 0b1000100010001000, hat: 0b0010001000100010, pad: 0.03 },
+  tense: { bpm: 126, bass: [0, 0, 12, 0, 0, 1, 0, 12, 0, 0, 13, 0, 3, 0, 1, 0], kick: 0b1010101010101010, hat: 0b1111111111111111, pad: 0.06 },
+};
 
 export class Synth {
   private context?: AudioContext;
   private master?: GainNode;
+  private sfx?: GainNode;
+  private music?: GainNode;
   private acoustics?: BiquadFilterNode;
   private noise?: AudioBuffer;
   private indoors = false;
   private muted = false;
   private resuming = false;
   private voices = 0;
+  private musicVoices = 0;
+  private sfxVolume = DEFAULT_SFX_VOLUME;
+  private musicVolume = DEFAULT_MUSIC_VOLUME;
+  private mode: MusicMode = 'off';
+  private nextStep = 0;
+  private stepIndex = 0;
   private readonly lastPlayed = new Map<Cue, number>();
   private scrapChain = 0;
 
@@ -73,12 +119,21 @@ export class Synth {
         limiter.attack.value = 0.003;
         limiter.release.value = 0.14;
         limiter.connect(master);
+        // SFX and music have their own volume buses, both feeding the one limiter.
+        const sfx = context.createGain();
+        sfx.gain.value = this.sfxVolume;
+        sfx.connect(limiter);
+        const music = context.createGain();
+        music.gain.value = this.musicVolume;
+        music.connect(limiter);
         const acoustics = context.createBiquadFilter();
         acoustics.type = 'lowpass';
         acoustics.Q.value = 0.45;
         acoustics.frequency.value = this.indoors ? 2900 : 13500;
-        acoustics.connect(limiter);
+        acoustics.connect(sfx);
         this.acoustics = acoustics;
+        this.sfx = sfx;
+        this.music = music;
         this.noise = context.createBuffer(1, Math.ceil(context.sampleRate * 0.18), context.sampleRate);
         const samples = this.noise.getChannelData(0);
         for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
@@ -104,6 +159,16 @@ export class Synth {
     }
   }
 
+  /** Bus volumes in [0, 1]; the HUD mute still silences both. */
+  setVolumes(sfx: number, music: number): void {
+    this.sfxVolume = clamp01(sfx);
+    this.musicVolume = clamp01(music);
+    if (!this.context) return;
+    const now = this.context.currentTime;
+    this.sfx?.gain.setTargetAtTime(this.sfxVolume, now, 0.03);
+    this.music?.gain.setTargetAtTime(this.musicVolume, now, 0.05);
+  }
+
   setIndoors(indoors: boolean): void {
     if (indoors === this.indoors) return;
     this.indoors = indoors;
@@ -119,19 +184,100 @@ export class Synth {
     this.setIndoors(false);
   }
 
+  /**
+   * Call once per frame. Schedules the procedural tension pulse about 0.2 s ahead on the audio
+   * clock, so frame hitches never make it stutter. Silent until the first gesture unlocks audio.
+   */
+  updateMusic(mode: MusicMode): void {
+    const context = this.context, out = this.music;
+    if (!context || !out || context.state !== 'running') return;
+    const now = context.currentTime;
+    if (mode !== this.mode) {
+      this.mode = mode;
+      // Start the new pattern on the next step instead of replaying the old backlog.
+      this.nextStep = Math.max(this.nextStep, now + 0.05);
+    }
+    if (mode === 'off' || this.muted || this.musicVolume <= 0.001) { this.nextStep = now + 0.05; return; }
+    const pattern = PATTERNS[mode];
+    const step = 60 / pattern.bpm / 4;
+    if (this.nextStep < now - 0.5) this.nextStep = now + 0.05;
+    while (this.nextStep < now + 0.2) {
+      this.scheduleStep(context, out, pattern, this.stepIndex, this.nextStep, step);
+      this.stepIndex = (this.stepIndex + 1) % 16;
+      this.nextStep += step;
+    }
+  }
+
+  private scheduleStep(context: AudioContext, out: AudioNode, pattern: Pattern, index: number, time: number, step: number): void {
+    if (this.musicVoices > MUSIC_VOICE_LIMIT) return;
+    const note = pattern.bass[index];
+    if (note !== null) {
+      // Dark filtered bass: a triangle under a quiet detuned saw.
+      const frequency = 55 * 2 ** (note / 12);
+      this.musicNote(context, out, 'triangle', frequency, frequency, time, step * 1.8, 0.22);
+      this.musicNote(context, out, 'sawtooth', frequency * 1.005, frequency, time, step * 1.4, 0.035);
+    }
+    if (pattern.kick & (1 << (15 - index))) this.musicNote(context, out, 'sine', 92, 38, time, 0.16, 0.3);
+    if (pattern.hat & (1 << (15 - index))) this.musicHat(context, out, time, index % 4 === 2 ? 0.05 : 0.025);
+    // Once per bar, a low pad swell sets the mood (louder when tense).
+    if (index === 0) this.musicNote(context, out, 'sawtooth', 110, 110, time, step * 16, pattern.pad, 1200);
+  }
+
+  private musicNote(context: AudioContext, out: AudioNode, wave: OscillatorType, from: number, to: number,
+    start: number, duration: number, volume: number, lowpass = 700): void {
+    const oscillator = context.createOscillator();
+    const filter = context.createBiquadFilter();
+    const gain = context.createGain();
+    oscillator.type = wave;
+    oscillator.frequency.setValueAtTime(from, start);
+    oscillator.frequency.exponentialRampToValueAtTime(Math.max(20, to), start + duration);
+    filter.type = 'lowpass';
+    filter.frequency.value = lowpass;
+    const attack = duration > 1 ? duration * 0.35 : 0.006;
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(volume, start + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    oscillator.connect(filter).connect(gain).connect(out);
+    this.musicVoices++;
+    oscillator.onended = () => {
+      oscillator.disconnect(); filter.disconnect(); gain.disconnect();
+      this.musicVoices--;
+    };
+    oscillator.start(start);
+    oscillator.stop(start + duration + 0.02);
+  }
+
+  private musicHat(context: AudioContext, out: AudioNode, start: number, volume: number): void {
+    const source = context.createBufferSource();
+    source.buffer = this.noise!;
+    const filter = context.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 6500;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(volume, start);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.035);
+    source.connect(filter).connect(gain).connect(out);
+    this.musicVoices++;
+    source.onended = () => {
+      source.disconnect(); filter.disconnect(); gain.disconnect();
+      this.musicVoices--;
+    };
+    source.start(start, Math.random() * 0.1, 0.04);
+  }
+
   play(cue: Cue): void {
     const context = this.context;
     const output = this.acoustics;
-    if (this.muted || !context || !output || context.state !== 'running') return;
+    if (this.muted || this.sfxVolume <= 0.001 || !context || !output || context.state !== 'running') return;
 
     const now = context.currentTime;
     const last = this.lastPlayed.get(cue) ?? -Infinity;
     const elapsed = now - last;
-    const priority = cue === 'level' || cue === 'hurt' || cue === 'shop' || cue === 'boss';
+    const priority = PRIORITY.has(cue);
     const tones = CUES[cue];
     const limit = priority ? MAX_VOICES : COMBAT_VOICE_LIMIT;
     const report = FIRE[cue];
-    if (elapsed < (report?.interval ?? (priority ? 0.15 : 0.045))
+    if (elapsed < (MIN_GAP[cue] ?? report?.interval ?? (priority ? 0.15 : 0.045))
       || this.voices + tones.length + Number(Boolean(report)) > limit) return;
     this.lastPlayed.set(cue, now);
 
@@ -188,4 +334,8 @@ export class Synth {
     oscillator.start(start);
     oscillator.stop(end);
   }
+}
+
+function clamp01(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
 }

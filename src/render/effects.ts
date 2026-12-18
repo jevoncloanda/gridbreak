@@ -4,7 +4,10 @@ import type { FrameEvent, Vec, WeaponId } from '../engine/types';
 const COLORS: Record<WeaponId, string> = {
   pulse: '#ffd47a', scatter: '#ffb35a', arc: '#ffe39a',
   rail: '#fff3cf', cryo: '#9fd0ff', coil: '#ffa14d',
+  thermite: '#ff8a3d', axe: '#e8dcc0', turret: '#b6f0d3',
 };
+/** Weapons that throw no brass. */
+const NO_BRASS = new Set<WeaponId>(['cryo', 'thermite', 'axe', 'turret']);
 const WHITE = '#fff';
 const SPARK = '#fff1c6';
 const GOLD = '#ffda77';
@@ -22,6 +25,8 @@ interface Trace extends Timed, Vec {
   endX: number; endY: number;
 }
 interface Shockwave extends Timed, Vec { radius: number }
+interface Cleave extends Timed, Vec { angle: number; radius: number }
+interface Pulse extends Timed, Vec { bonded: boolean }
 interface Casing extends Timed, Vec { vx: number; vy: number; shell: boolean; angle: number }
 type DecalKind = 'casing' | 'shell' | 'impact' | 'scuff';
 interface Decal extends Vec { kind: DecalKind; angle: number; size: number }
@@ -83,6 +88,8 @@ export class Effects {
     life: 0, duration: 0, x: 0, y: 0, endX: 0, endY: 0,
   }));
   private readonly rings = new Pool<Shockwave>(24, () => ({ life: 0, duration: 0, x: 0, y: 0, radius: 0 }));
+  private readonly cleaves = new Pool<Cleave>(8, () => ({ life: 0, duration: 0, x: 0, y: 0, angle: 0, radius: 0 }));
+  private readonly enrages = new Pool<Pulse>(4, () => ({ life: 0, duration: 0, x: 0, y: 0, bonded: false }));
   private readonly casings = new Pool<Casing>(48, () => ({
     life: 0, duration: 0, x: 0, y: 0, vx: 0, vy: 0, shell: false, angle: 0,
   }));
@@ -146,7 +153,22 @@ export class Effects {
           }
           this.burst(event.x, event.y, COLORS[event.weapon], event.weapon === 'coil' || event.weapon === 'scatter' ? 7 : 4, 70);
           if (event.weapon === 'coil') this.impact(shake, 1.5, 0.06, 0);
-          if (event.weapon !== 'cryo') this.eject(event.x, event.y, event.angle ?? 0, event.weapon === 'scatter');
+          if (!NO_BRASS.has(event.weapon)) this.eject(event.x, event.y, event.angle ?? 0, event.weapon === 'scatter');
+          break;
+        }
+        case 'cleave': {
+          const arc = this.cleaves.take(0.16);
+          if (arc) { arc.x = event.x; arc.y = event.y; arc.angle = event.angle; arc.radius = event.radius; }
+          break;
+        }
+        case 'turret':
+          this.burst(event.x, event.y, COLORS.turret, 2, 60);
+          break;
+        case 'phase2': {
+          const pulse = this.enrages.take(0.6);
+          if (pulse) { pulse.x = event.x; pulse.y = event.y; pulse.bonded = Boolean(event.bonded); }
+          this.burst(event.x, event.y, '#ff4b5c', 22, 200);
+          this.impact(shake, 8, 0.22, 0.05);
           break;
         }
         case 'rifle_trace':
@@ -199,6 +221,8 @@ export class Effects {
     this.numbers.update(dt);
     this.traces.update(dt);
     this.rings.update(dt);
+    this.cleaves.update(dt);
+    this.enrages.update(dt);
     for (let i = 0; i < this.casings.count; i++) {
       const c = this.casings.entries[i];
       const travel = Math.min(dt, c.life);
@@ -308,6 +332,33 @@ export class Effects {
       ctx.arc(ring.x, ring.y, ring.radius * (1 - fade * 0.88), 0, TAU);
       ctx.stroke();
     }
+    for (let i = 0; i < this.cleaves.count; i++) {
+      // Breaching Axe: a crisp 140° swipe, a bright leading edge over a pale fan.
+      const c = this.cleaves.entries[i], t = 1 - c.life / c.duration, half = 70 * Math.PI / 180;
+      const from = c.angle - half, sweep = from + half * 2 * Math.min(1, t * 1.6);
+      ctx.globalAlpha = alpha * (1 - t) * 0.35;
+      ctx.fillStyle = '#f3ead2';
+      ctx.beginPath();
+      ctx.moveTo(c.x, c.y);
+      ctx.arc(c.x, c.y, c.radius, from, sweep);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = alpha * (1 - t);
+      ctx.strokeStyle = '#fffaf0';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, c.radius * 0.92, from, sweep);
+      ctx.stroke();
+    }
+    for (let i = 0; i < this.enrages.count; i++) {
+      const p = this.enrages.entries[i], t = 1 - p.life / p.duration;
+      ctx.globalAlpha = alpha * (1 - t);
+      ctx.strokeStyle = p.bonded ? '#ff2d4a' : '#ff6b5a';
+      ctx.lineWidth = 6 * (1 - t) + 1;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 40 + t * 190, 0, TAU);
+      ctx.stroke();
+    }
     for (let i = 0; i < this.casings.count; i++) {
       const c = this.casings.entries[i], t = 1 - c.life / c.duration;
       const x = c.x, y = c.y - 11 * Math.sin(t * Math.PI);
@@ -380,6 +431,9 @@ export class Effects {
       { type: 'shockwave', x: 0, y: 0, radius: 78 },
       { type: 'impact', x: 0, y: 0, hostile: false, surface: 'metal' },
       { type: 'impact', x: 0, y: 0, hostile: false, surface: 'wood', shattered: true },
+      { type: 'cleave', x: 0, y: 0, angle: 0, radius: 120 },
+      { type: 'turret', x: 0, y: 0 },
+      { type: 'phase2', x: 0, y: 0 },
     ];
     const view = { x0: -100, y0: -100, x1: 100, y1: 100 };
     for (let i = 0; i < 3; i++) {
@@ -393,6 +447,7 @@ export class Effects {
 
   reset(): void {
     this.particles.count = this.numbers.count = this.traces.count = this.rings.count = 0;
+    this.cleaves.count = this.enrages.count = this.casings.count = 0;
     this.flashing.clear();
     this.flashTimes.clear();
     this.clearShake();

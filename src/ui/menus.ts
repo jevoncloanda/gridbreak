@@ -1,4 +1,5 @@
 import { bossMilestoneLabel } from '../engine/data/bosses';
+import { BADGES, type BadgeId } from '../engine/data/badges';
 import { DIFFICULTIES, STARTING_WEAPONS, type StartingWeapon } from '../engine/data/difficulty';
 import { RELIC_TIER_COLOR, RELICS } from '../engine/data/relics';
 import { WEAPONS } from '../engine/data/weapons';
@@ -6,6 +7,8 @@ import type { Difficulty, GameState, RelicId, Tier } from '../engine/types';
 import { WEAPON_COLOR } from '../render/sprites';
 import { runScore, type SaveData } from '../storage/save';
 import { gunArt } from './gun-art';
+import { relicIcon } from './icons';
+import { medalsDrawer, medalTile } from './medals';
 import { copySeedButton } from './share';
 
 type View = 'title' | 'pause' | 'dead' | 'victory';
@@ -19,8 +22,10 @@ type Actions = {
   /** Post-run: a new random seed, or the run's own seed again. */
   playAgain: () => void; replay: () => void;
   loadout: (choice: { weapon: StartingWeapon } | { difficulty: Difficulty }) => void;
+  /** Pause sliders: live while dragging, `commit` once released so the save is written once. */
+  volume: (bus: 'sfx' | 'music', value: number, commit: boolean) => void;
 };
-type ButtonAction = Exclude<keyof Actions, 'loadout'>;
+type ButtonAction = Exclude<keyof Actions, 'loadout' | 'volume'>;
 
 /** What the menus need to know about seeds; the host owns the clock and the URL. */
 export interface SeedInfo {
@@ -151,7 +156,9 @@ function runKit(state: GameState): HTMLElement {
     chip.append(art, el('span', 'kit-tier', `T${tier}`));
     weapons.append(chip);
   }
-  kit.append(weapons, relicBadges(state, 'No relics found'));
+  const row = el('div', 'kit-row');
+  row.append(relicBadges(state, 'No relics found'));
+  kit.append(weapons, row);
   return kit;
 }
 
@@ -161,7 +168,11 @@ function relicBadges(state: GameState, empty: string): HTMLElement {
   const badges = el('div', 'relic-badges');
   if (owned.length) {
     for (const [id, tier] of owned) {
-      const chip = el('span', 'relic-chip', id === 'sling' ? `Tactical Sling (${p.maxWeaponSlots}/8)` : `${RELICS[id].name} T${tier}`);
+      const chip = el('span', 'relic-chip');
+      const icon = el('span', 'relic-icon');
+      icon.innerHTML = relicIcon(id, tier);
+      chip.append(icon, id === 'sling' ? `Tactical Sling (${p.maxWeaponSlots}/8)` : `${RELICS[id].name} T${tier}`);
+      chip.title = RELICS[id].summary;
       chip.style.setProperty('--relic-tier', RELIC_TIER_COLOR[tier]);
       badges.append(chip);
     }
@@ -171,7 +182,27 @@ function relicBadges(state: GameState, empty: string): HTMLElement {
   return badges;
 }
 
-export function showMenu(root: HTMLElement, view: View, state: GameState, save: SaveData, loading: boolean, actions: Actions, seed: SeedInfo, installButton?: HTMLButtonElement): void {
+/** Compact SFX and Music sliders for the Pause menu. */
+function volumeSliders(save: SaveData, actions: Actions): HTMLElement {
+  const row = el('div', 'volume-sliders');
+  for (const [bus, label, value] of [['sfx', 'SFX', save.sfxVolume], ['music', 'Music', save.musicVolume]] as const) {
+    const field = el('label', 'volume-field');
+    const input = el('input');
+    input.type = 'range';
+    input.min = '0'; input.max = '100'; input.step = '5';
+    input.value = String(Math.round(value * 100));
+    input.dataset.focusKey = `volume:${bus}`;
+    input.setAttribute('aria-label', `${label} volume`);
+    const readout = el('span', 'volume-value', `${input.value}%`);
+    input.addEventListener('input', () => { readout.textContent = `${input.value}%`; actions.volume(bus, Number(input.value) / 100, false); });
+    input.addEventListener('change', () => actions.volume(bus, Number(input.value) / 100, true));
+    field.append(el('span', 'volume-label', label), input, readout);
+    row.append(field);
+  }
+  return row;
+}
+
+export function showMenu(root: HTMLElement, view: View, state: GameState, save: SaveData, loading: boolean, actions: Actions, seed: SeedInfo, installButton?: HTMLButtonElement, freshBadges: readonly BadgeId[] = []): void {
   const { title, eyebrow } = content[view];
   let { caption } = content[view];
   const postRun = view === 'dead' || view === 'victory';
@@ -216,7 +247,15 @@ export function showMenu(root: HTMLElement, view: View, state: GameState, save: 
       ['Wave', state.wave], ['Score', runScore(state)], ['Kills', state.kills],
       ['Mode', mode], ['Boss defeated', bossMilestoneLabel(state.bestBossWave) || '—'], ['Seed', seed.code],
     ], 'run-summary run-breakdown');
-    panel.append(breakdown, runKit(state));
+    const kit = runKit(state);
+    if (freshBadges.length) {
+      // New medals share the relic row so the card stays one screen tall on phones.
+      const medals = el('ul', 'run-medals');
+      medals.setAttribute('aria-label', 'New medals this run');
+      for (const def of BADGES) if (freshBadges.includes(def.id)) medals.append(medalTile(def, true, true));
+      kit.querySelector('.kit-row')!.append(medals);
+    }
+    panel.append(breakdown, kit);
   }
 
   if (view === 'pause') {
@@ -226,7 +265,7 @@ export function showMenu(root: HTMLElement, view: View, state: GameState, save: 
       `HP ${Math.ceil(p.hp)}/${p.stats.maxHp} · Armor ${Math.round(p.stats.armor)} · Speed ${Math.round(p.stats.speed)} · Crit ${Math.round(p.stats.crit * 100)}% · Slots ${p.weapons.length}/${p.maxWeaponSlots}`);
     const seedLine = el('p', 'pause-seed', `Seed ${seed.code}${seed.daily ? ` · Daily ${seed.daily}` : ''}`);
     intel.append(stats, seedLine, relicBadges(state, 'No Special Relics found yet — breach landmark rooms or defeat Wave 10+ bosses.'));
-    panel.append(intel);
+    panel.append(intel, volumeSliders(save, actions));
   }
   if (view === 'title' || view === 'pause') {
     panel.append(el('p', 'muted', 'Move: WASD / arrows. Dash: Space / Shift. Pause: Esc / P. On touch, drag on the left to move.'));
@@ -261,6 +300,19 @@ export function showMenu(root: HTMLElement, view: View, state: GameState, save: 
   }
   add('mute', 'Mute audio', { pressed: save.muted });
   add('shake', 'Screen shake', { pressed: save.shake });
+  if (view === 'title') {
+    // The Medals drawer opens over the title panel, so the title layout itself never grows.
+    const medals = el('button', 'medals-button', `Medals (${save.badges.length}/${BADGES.length})`);
+    medals.type = 'button';
+    medals.dataset.focusKey = 'medals';
+    medals.setAttribute('aria-haspopup', 'dialog');
+    medals.addEventListener('click', () => {
+      const drawer = medalsDrawer(save.badges, () => { drawer.remove(); medals.focus({ preventScroll: true }); });
+      panel.append(drawer);
+      drawer.querySelector<HTMLButtonElement>('.medals-close')?.focus({ preventScroll: true });
+    });
+    footer.append(medals);
+  }
   panel.append(footer);
   const oldKey = root.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focusKey : undefined;
   if (installButton && (view === 'title' || view === 'pause')) footer.append(installButton);

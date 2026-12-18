@@ -50,6 +50,7 @@ const MUZZLE: Record<Pose, [number, number]> = { gun: [31, 10], machine: [31, 10
 /** Primary weapon -> player pose: the Glock is a sidearm, the M24's long barrel uses the silencer pose, every other long gun the rifle pose. */
 export const WEAPON_POSE: Record<WeaponId, Pose> = {
   pulse: 'gun', arc: 'machine', scatter: 'machine', cryo: 'machine', rail: 'silencer', coil: 'machine',
+  thermite: 'machine', axe: 'gun', turret: 'gun',
 };
 
 export const SCRAP_ICON = assetUrl('Tiles/tile_290.png');

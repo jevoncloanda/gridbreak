@@ -89,6 +89,38 @@ const BODIES: Record<WeaponId, string> = {
     <rect x="88" y="18.5" width="6" height="5" rx="1" fill="${POLY}" ${o}/>
     <path d="M78 19.5v-5h2v5" fill="currentColor"/>
     ${shine(24, 17.5, 22)}`,
+  // Thermite Launcher: skeleton stock, olive break-action tube, orange canister band, heat shroud.
+  thermite: `
+    <path d="M3 19h15v4H8v7H3z" fill="${STEEL_LIGHT}" ${o}/>
+    <path d="M22 26l6 1-3 11h-5z" fill="${POLY}" ${o}/>
+    <rect x="16" y="15" width="20" height="11" rx="2" fill="${POLY}" ${o}/>
+    <rect x="34" y="13" width="52" height="14" rx="5" fill="${OLIVE}" ${o}/>
+    <rect x="44" y="13" width="7" height="14" fill="currentColor" ${o}/>
+    <path d="M58 15v10M63 15v10M68 15v10M73 15v10" stroke="${LINE}" stroke-width=".9" opacity=".6"/>
+    <rect x="84" y="11.5" width="9" height="17" rx="2" fill="${STEEL}" ${o}/>
+    <circle cx="88.5" cy="20" r="3.4" fill="${LINE}"/>
+    <path d="M60 27l4 1-2 9h-4z" fill="${POLY}" ${o}/>
+    ${shine(37, 14.5, 46)}`,
+  // Breaching Axe: hickory haft with a steel wedge head, rear spike and grip tape.
+  axe: `
+    <path d="M6 26.5l72-6 1.5 5-72 6z" fill="${WOOD}" ${o}/>
+    <path d="M8 27.5l14-1.2.6 3-14 1.2z" fill="${POLY}"/>
+    <path d="M70 21l-2-15c6 0 12 3 16 9l-6 5 7 7-3 6c-5-4-8-6-12-6z" fill="${STEEL}" ${o}/>
+    <path d="M68.5 7.5c5 0 10 2.5 13.5 7" fill="none" stroke="${STEEL_LIGHT}" stroke-width="1.6"/>
+    <path d="M70 21l-9-4 1-3 8 2z" fill="${STEEL}" ${o}/>
+    <rect x="73" y="17" width="3" height="5" fill="currentColor"/>
+    ${shine(24, 23.5, 40)}`,
+  // Auto-Turret Rig: folded tripod legs, boxy sentry head with an ammo can and a status lamp.
+  turret: `
+    <path d="M30 40l12-14M54 40L42 26M42 26v16" stroke="${STEEL}" stroke-width="3" stroke-linecap="round"/>
+    <rect x="22" y="12" width="40" height="14" rx="2.5" fill="${STEEL}" ${o}/>
+    <rect x="62" y="16" width="26" height="5" rx="1.2" fill="${POLY}" ${o}/>
+    <rect x="86" y="15" width="6" height="7" rx="1" fill="${STEEL}" ${o}/>
+    <rect x="14" y="16" width="10" height="11" rx="1.5" fill="${OLIVE}" ${o}/>
+    <rect x="30" y="8" width="14" height="5" rx="1.5" fill="${POLY}" ${o}/>
+    <circle cx="37" cy="10.5" r="1.6" fill="currentColor"/>
+    <circle cx="28" cy="19" r="2.2" fill="currentColor"/>
+    ${shine(25, 13.5, 34)}`,
 };
 
 const TIER_HEX: Record<Tier, string> = {
@@ -106,6 +138,9 @@ const ANCHORS: Record<WeaponId, { railX: number; railY: number; railW: number; m
   rail:    { railX: 40, railY: 16.5, railW: 20, magX: 45, magY: 25, muzzleX: 92, muzzleY: 21 },
   cryo:    { railX: 56, railY: 10.5, railW: 22, magX: 44, magY: 33, muzzleX: 91, muzzleY: 20.5 },
   coil:    { railX: 26, railY: 14.5, railW: 22, magX: 40, magY: 37, muzzleX: 92, muzzleY: 21 },
+  thermite: { railX: 54, railY: 10.5, railW: 26, magX: 26, magY: 34, muzzleX: 92, muzzleY: 20 },
+  axe:     { railX: 30, railY: 26.5, railW: 30, magX: 14, magY: 34, muzzleX: 84, muzzleY: 16 },
+  turret:  { railX: 26, railY: 9.5, railW: 30, magX: 19, magY: 32, muzzleX: 92, muzzleY: 18.5 },
 };
 
 /** Visible hardware upgrades per tier (T2 rail+mag, T3 optic+suppressor, T4 drum+fluted shroud+gold trim). */
@@ -157,4 +192,7 @@ export const WEAPON_BLURB: Record<WeaponId, string> = {
   rail: '7.62mm marksman rifle, pierces',
   cryo: '40mm less-lethal, slows targets',
   coil: '7.62mm assault rifle, close bursts',
+  thermite: 'Incendiary canister, burning floor patch',
+  axe: '140° cleave, ignores shields, smashes doors',
+  turret: 'Deploys a 10s auto-sentry',
 };

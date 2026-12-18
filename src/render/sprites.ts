@@ -1,10 +1,13 @@
 /// <reference lib="dom" />
 
 import { CHARGE_TELEGRAPH, MARKSMAN_LOCK, SPAWN_TELEGRAPH } from '../engine/data/enemies';
+import { PHASE_TELL } from '../engine/data/bosses';
 import { RELIC_TIER_COLOR } from '../engine/data/relics';
-import type { Barrel, Enemy, EnemyId, Gem, Hazard, Pickup, Player, Projectile, Tier, WaveObjective, Weapon, WeaponId } from '../engine/types';
+import { WEAPONS } from '../engine/data/weapons';
+import type { Barrel, Enemy, EnemyId, Gem, Hazard, Pickup, Player, Projectile, Tier, Turret, WaveObjective, Weapon, WeaponId } from '../engine/types';
 import type { Destructible } from '../engine/data/structures';
 import type { Sprite } from './assets';
+import { drawConsumable, drawRelicArt } from './pickup-art';
 
 type Context = CanvasRenderingContext2D;
 const TAU = 2 * Math.PI;
@@ -27,6 +30,7 @@ export const ENEMY_STYLE: Record<EnemyId, { sides: number; color: string }> = {
 export const WEAPON_COLOR: Record<WeaponId, string> = {
   // Matte accent per firearm, used for UI trim and tier art.
   pulse: '#d9a441', scatter: '#c8673a', arc: '#9aae6c', rail: '#86a9c6', cryo: '#6fb4c9', coil: '#c08a52',
+  thermite: '#e8742c', axe: '#c9b28a', turret: '#7cc7a4',
 };
 
 /** Per-frame presentation state the canvas tracks for one body. */
@@ -161,13 +165,39 @@ export function drawEnemyBase(ctx: Context, enemy: Enemy, time: number): void {
     ctx.stroke();
     ctx.setLineDash([]);
     if (arch === 'breacher') {
-      // Broad armored shield arc around front hemisphere.
+      // Broad armored shield arc around front hemisphere; bright while the shield is up.
       const heading = Math.atan2(enemy.chargeHeading.y || 0, enemy.chargeHeading.x || 1);
+      const raised = enemy.chargeTell > 0 || (enemy.recoverTime ?? 0) > 0;
       ctx.beginPath();
       ctx.arc(0, 0, enemy.radius + 5, heading - 1.05, heading + 1.05);
-      ctx.lineWidth = 5;
-      ctx.strokeStyle = '#d4dde8';
+      ctx.lineWidth = raised ? 7 : 5;
+      ctx.strokeStyle = raised ? '#f1f6fb' : '#d4dde8';
       ctx.stroke();
+    }
+    if (enemy.phase2 || enemy.bonded) {
+      // Enraged rim: a crisp double ring that flickers, red for Phase 2 and the bonded twin.
+      const flicker = 0.55 + 0.45 * Math.sin(time * 11);
+      ring(ctx, 0, 0, enemy.radius + 14);
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = `rgba(255, 56, 72, ${0.5 + flicker * 0.45})`;
+      ctx.stroke();
+      ring(ctx, 0, 0, enemy.radius + 18);
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = `rgba(255, 196, 160, ${0.35 * flicker})`;
+      ctx.stroke();
+    }
+    if ((enemy.phaseTell ?? 0) > 0) {
+      const t = 1 - (enemy.phaseTell ?? 0) / PHASE_TELL;
+      ring(ctx, 0, 0, enemy.radius * (1 + t * 1.6));
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = `rgba(255, 236, 220, ${0.9 - t * 0.6})`;
+      ctx.stroke();
+    }
+    if (arch === 'packmaster' && (enemy.tether ?? 0) > 0) {
+      // Tether shield bubble while escorts live.
+      ring(ctx, 0, 0, enemy.radius + 4);
+      ctx.fillStyle = 'rgba(192, 132, 252, 0.16)';
+      ctx.fill();
     }
   } else {
     ring(ctx, 0, 0, enemy.radius + 2);
@@ -183,7 +213,90 @@ export function drawEnemyBase(ctx: Context, enemy: Enemy, time: number): void {
     ctx.strokeStyle = '#a8ccff';
     ctx.setLineDash([6, 4]);
     ctx.stroke();
+    ctx.setLineDash([]);
   }
+  ctx.restore();
+}
+
+/** Recon Uplink mark: a gold targeting diamond with corner ticks floating above the target. */
+export function drawReconMark(ctx: Context, enemy: Enemy, time: number): void {
+  if (!enemy.marked) return;
+  const bob = Math.sin(time * 5) * 1.5;
+  const size = 6 + Math.min(1, enemy.marked) * 1.5;
+  ctx.save();
+  ctx.translate(enemy.x, enemy.y - enemy.radius - 16 + bob);
+  polygon(ctx, 4, size + 2.5, 0);
+  ctx.fillStyle = 'rgba(10, 12, 16, 0.75)';
+  ctx.fill();
+  polygon(ctx, 4, size, 0);
+  ctx.fillStyle = '#facc15';
+  ctx.fill();
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = '#111728';
+  ctx.stroke();
+  ctx.translate(0, enemy.radius + 16 - bob);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+  const r = enemy.radius + 8, tick = 6;
+  ctx.beginPath();
+  for (const [sx, sy] of CORNERS) {
+    ctx.moveTo(sx * r, sy * (r - tick)); ctx.lineTo(sx * r, sy * r); ctx.lineTo(sx * (r - tick), sy * r);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const;
+
+/** Faint violet tether lines from a Packmaster to each live escort. */
+export function drawTethers(ctx: Context, boss: Enemy, enemies: readonly Enemy[], time: number): void {
+  if (boss.bossArchetype !== 'packmaster' || !boss.tether) return;
+  ctx.save();
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([7, 6]);
+  ctx.lineDashOffset = -time * 30;
+  ctx.strokeStyle = 'rgba(192, 132, 252, 0.55)';
+  ctx.beginPath();
+  for (const e of enemies) {
+    if (e.escortOf !== boss.id || e.hp <= 0) continue;
+    ctx.moveTo(boss.x, boss.y);
+    ctx.lineTo(e.x, e.y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Deployed Auto-Turret sentry: tripod, rotating head, status lamp and a life ring. */
+export function drawTurret(ctx: Context, turret: Turret, time: number): void {
+  ctx.save();
+  ctx.translate(turret.x, turret.y);
+  ctx.beginPath();
+  ctx.ellipse(2, 4, 13, 6.5, 0, 0, TAU);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+  ctx.fill();
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = '#262a30';
+  ctx.beginPath();
+  for (let i = 0; i < 3; i++) {
+    const a = i * TAU / 3 + 0.5;
+    ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * 12, Math.sin(a) * 12);
+  }
+  ctx.stroke();
+  const life = Math.max(0, Math.min(1, turret.life / WEAPONS.turret[turret.tier].turretLife));
+  ctx.beginPath();
+  ctx.arc(0, 0, 14, -Math.PI / 2, -Math.PI / 2 + life * TAU);
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = 'rgba(124, 199, 164, 0.7)';
+  ctx.stroke();
+  ctx.rotate(turret.angle);
+  ctx.fillStyle = '#3d434b';
+  ctx.strokeStyle = '#111728';
+  ctx.lineWidth = 1.2;
+  ctx.fillRect(-6, -5, 11, 10);
+  ctx.strokeRect(-6, -5, 11, 10);
+  ctx.fillStyle = '#262a30';
+  ctx.fillRect(5, -1.4, 9, 2.8);
+  ctx.fillStyle = Math.sin(time * 8) > 0 ? '#7cc7a4' : '#3d7a5d';
+  ctx.fillRect(-4, -1.6, 3.2, 3.2);
   ctx.restore();
 }
 
@@ -469,6 +582,45 @@ function drawWeaponModel(ctx: Context, weapon: Weapon, hasRedDot: boolean): numb
       ctx.fillRect(14.5, -barrelHalfW, barrelLen, barrelHalfW * 2);
       bodyLen = 14.5;
       break;
+    case 'thermite': // Thermite Launcher: olive break-action tube with an orange canister band
+      bodyLen = 10; bodyHalfW = 2.6; barrelLen = 7; barrelHalfW = 2.4;
+      ctx.fillStyle = poly;
+      ctx.fillRect(-4.5, -1.8, 5, 3.6);
+      ctx.fillStyle = '#5b6442';
+      ctx.fillRect(0, -bodyHalfW, bodyLen, bodyHalfW * 2);
+      ctx.strokeRect(0, -bodyHalfW, bodyLen, bodyHalfW * 2);
+      ctx.fillStyle = steel;
+      ctx.fillRect(bodyLen, -barrelHalfW, barrelLen, barrelHalfW * 2);
+      ctx.strokeRect(bodyLen, -barrelHalfW, barrelLen, barrelHalfW * 2);
+      ctx.fillStyle = WEAPON_COLOR.thermite;
+      ctx.fillRect(4, -bodyHalfW, 2.2, bodyHalfW * 2);
+      break;
+    case 'axe': // Breaching Axe: wood haft with a steel head and spike
+      bodyLen = 12; bodyHalfW = 1.1; barrelLen = 0; barrelHalfW = 0;
+      ctx.fillStyle = wood;
+      ctx.fillRect(-3, -1.1, 15, 2.2);
+      ctx.strokeRect(-3, -1.1, 15, 2.2);
+      ctx.fillStyle = '#6f7882';
+      ctx.beginPath();
+      ctx.moveTo(10, -1.2); ctx.lineTo(16, -6.2); ctx.lineTo(17.5, -1.2); ctx.lineTo(17.5, 1.2); ctx.lineTo(14, 1.2); ctx.lineTo(12.5, 3.6); ctx.lineTo(10, 1.2);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = WEAPON_COLOR.axe;
+      ctx.fillRect(15.6, -5.6, 1.4, 4.4);
+      bodyLen = 17.5;
+      break;
+    case 'turret': // Auto-Turret Rig: folded tripod case with a stub barrel and status lamp
+      bodyLen = 9; bodyHalfW = 3.4; barrelLen = 4.5; barrelHalfW = 1;
+      ctx.fillStyle = '#3d434b';
+      ctx.fillRect(-2, -bodyHalfW, bodyLen + 2, bodyHalfW * 2);
+      ctx.strokeRect(-2, -bodyHalfW, bodyLen + 2, bodyHalfW * 2);
+      ctx.fillStyle = poly;
+      ctx.fillRect(bodyLen, -barrelHalfW, barrelLen, barrelHalfW * 2);
+      ctx.fillStyle = WEAPON_COLOR.turret;
+      ctx.beginPath();
+      ctx.arc(2.5, 0, 1.4, 0, TAU);
+      ctx.fill();
+      break;
   }
 
   let tipX = bodyLen + barrelLen;
@@ -652,6 +804,9 @@ const TRACER = {
   rail: { length: 76, width: 2.2, color: '#fff1d1', flash: 29, flare: 4 },
   cryo: { length: 13, width: 3.8, color: '#9fd0ff', flash: 15, flare: 6 },
   coil: { length: 35, width: 2.1, color: '#ffb45f', flash: 21, flare: 5 },
+  thermite: { length: 12, width: 3.6, color: '#ff8a3d', flash: 14, flare: 6 },
+  axe: { length: 0, width: 0, color: '#e8dcc0', flash: 0, flare: 0 },
+  turret: { length: 15, width: 1.3, color: '#b6f0d3', flash: 9, flare: 3 },
 };
 const HOSTILE_TRACER = { length: 18, width: 3.2, color: '#ff6653' };
 
@@ -736,22 +891,10 @@ export function drawPickup(ctx: Context, item: Pickup, time: number): void {
     ctx.ellipse(1.5, 4, 11, 5.5, 0, 0, TAU);
     ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
     ctx.fill();
-    // Diamond relic badge
+    // Layered relic art inside its tier-coloured hexagonal halo.
     ctx.translate(0, lift - 1);
-    polygon(ctx, 4, 11, Math.PI / 4);
-    ctx.fillStyle = '#18202b';
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = tierCol;
-    ctx.stroke();
-    ctx.fillStyle = tierCol;
-    if (item.relic === 'sling') {
-      ctx.fillRect(-5, -1.6, 10, 3.2);
-      ctx.fillRect(-1.6, -5, 3.2, 10);
-    } else {
-      polygon(ctx, 4, 4.5, 0);
-      ctx.fill();
-    }
+    ctx.scale(0.92, 0.92);
+    if (item.relic) drawRelicArt(ctx, item.relic, tierCol, time);
     ctx.restore();
     return;
   }
@@ -780,50 +923,39 @@ export function drawPickup(ctx: Context, item: Pickup, time: number): void {
   ctx.fill();
 
   ctx.translate(0, lift - 1);
-  ctx.lineWidth = 1.4;
-  ctx.strokeStyle = '#12161b';
-  switch (item.kind) {
-    case 'medkit':
-      ctx.fillStyle = '#eef2f1';
-      ctx.fillRect(-10, -8, 20, 16);
-      ctx.strokeRect(-10, -8, 20, 16);
-      ctx.fillStyle = '#16a34a';
-      ctx.fillRect(-2.5, -5.5, 5, 11);
-      ctx.fillRect(-5.5, -2.5, 11, 5);
-      break;
-    case 'overclock':
-      ctx.fillStyle = '#152536';
-      ring(ctx, 0, 0, 9.5);
-      ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#38bdf8';
-      ctx.beginPath();
-      ctx.moveTo(1.5, -6.5); ctx.lineTo(-4.5, 1); ctx.lineTo(-0.5, 1);
-      ctx.lineTo(-1.5, 6.5); ctx.lineTo(4.5, -1); ctx.lineTo(0.5, -1);
-      ctx.closePath();
-      ctx.fill();
-      break;
-    case 'salvage_cache':
-      ctx.fillStyle = '#5c4b2c';
-      ctx.fillRect(-10, -7.5, 20, 15);
-      ctx.strokeRect(-10, -7.5, 20, 15);
-      ctx.fillStyle = '#f59e0b';
-      ctx.fillRect(-10, -2, 20, 4);
-      ctx.fillStyle = '#fef08a';
-      ctx.fillRect(-3, -3.5, 6, 7);
-      break;
-    case 'supply_crate':
-      ctx.fillStyle = '#4e5d3a';
-      ctx.fillRect(-11, -9, 22, 18);
-      ctx.strokeRect(-11, -9, 22, 18);
-      ctx.fillStyle = '#fbbf24';
-      ctx.fillRect(-11, -2.5, 22, 5);
-      ctx.fillRect(-2.5, -9, 5, 18);
-      ctx.fillStyle = '#16a34a';
-      ring(ctx, 0, 0, 3.2);
-      ctx.fill();
-      break;
-  }
+  ctx.scale(0.85, 0.85);
+  drawConsumable(ctx, item.kind, time);
   ctx.restore();
+}
+
+/** Burning crater (Mortar Chief scorch) or Thermite patch: charred floor, ember ring and drifting sparks. */
+function drawBurn(ctx: Context, hazard: Hazard, time: number, progress: number): void {
+  const r = hazard.radius;
+  const fade = Math.min(1, (1 - progress) * 3);
+  const hot = hazard.kind === 'thermite';
+  ctx.globalAlpha *= fade;
+  ring(ctx, 0, 0, r);
+  ctx.fillStyle = hot ? 'rgba(255, 112, 32, 0.2)' : 'rgba(40, 22, 16, 0.42)';
+  ctx.fill();
+  ring(ctx, 0, 0, r * 0.62);
+  ctx.fillStyle = hot ? 'rgba(255, 196, 80, 0.2)' : 'rgba(255, 96, 40, 0.16)';
+  ctx.fill();
+  const flicker = 0.6 + 0.4 * Math.sin(time * 13 + hazard.id);
+  ring(ctx, 0, 0, r);
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = hot ? `rgba(255, 150, 60, ${0.55 + flicker * 0.4})` : `rgba(255, 110, 50, ${0.45 + flicker * 0.4})`;
+  ctx.stroke();
+  // Seven embers on fixed spokes, rising and fading on their own phase.
+  for (let i = 0; i < 7; i++) {
+    const a = i * 0.898 + hazard.id * 1.7;
+    const phase = (time * 0.9 + i * 0.37) % 1;
+    const d = r * (0.2 + ((i * 0.618) % 0.7));
+    const x = Math.cos(a) * d, y = Math.sin(a) * d - phase * 14;
+    ctx.globalAlpha = fade * (1 - phase);
+    ctx.fillStyle = i % 2 ? '#ffd27a' : '#ff7a2e';
+    ctx.fillRect(x - 1.2, y - 1.2, 2.4, 2.4);
+  }
+  ctx.globalAlpha = 1;
 }
 
 /** Draws Mortar/Grenade impact rings, Packmaster rally pulses, and Medic heal pulses. */
@@ -859,6 +991,20 @@ export function drawHazard(ctx: Context, hazard: Hazard, time: number): void {
     ring(ctx, 0, 0, hazard.radius * (0.2 + progress * 0.8));
     ctx.lineWidth = 3;
     ctx.strokeStyle = `rgba(74, 222, 128, ${(1 - progress) * 0.85})`;
+    ctx.stroke();
+  } else if (hazard.kind === 'scorch' || hazard.kind === 'thermite') {
+    drawBurn(ctx, hazard, time, progress);
+  } else if (hazard.kind === 'flash') {
+    ring(ctx, 0, 0, hazard.radius * (0.35 + progress * 0.65));
+    ctx.fillStyle = `rgba(255, 250, 225, ${(1 - progress) * 0.42})`;
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(1 - progress) * 0.9})`;
+    ctx.stroke();
+  } else if (hazard.kind === 'push') {
+    ring(ctx, 0, 0, hazard.radius * (0.3 + progress * 0.7));
+    ctx.lineWidth = 5 * (1 - progress) + 1;
+    ctx.strokeStyle = `rgba(255, 120, 96, ${(1 - progress) * 0.8})`;
     ctx.stroke();
   } else {
     ring(ctx, 0, 0, hazard.radius * (0.25 + progress * 0.75));
