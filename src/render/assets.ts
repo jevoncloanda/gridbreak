@@ -170,32 +170,46 @@ function character(image: HTMLImageElement, who: Character, pose: Pose | 'stand'
 
 let pending: Promise<Assets> | undefined;
 
+const PLAYER_POSES: Pose[] = ['gun', 'machine', 'silencer', 'hold'];
+const characterPath = (who: Character, pose: Pose | 'stand') => `${CHARACTERS[who].folder}/${CHARACTERS[who].file}_${pose}.png`;
+const tilePath = (id: number) => `Tiles/tile_${String(id).padStart(2, '0')}.png`;
+const gunPath = (gun: Gun) => `weapon_${gun}.png`;
+
+/**
+ * Every pack file the game requests, relative to `public/assets/pack/`. This is the
+ * single source for the loader and for the pruning test that keeps the folder exact.
+ */
+export function assetFiles(): string[] {
+  return [
+    ...PLAYER_POSES.map(pose => characterPath('soldier', pose)),
+    ...Object.values(ENEMY_SPRITES).map(([who, pose]) => characterPath(who, pose)),
+    ...Object.values(TILES).flatMap(ids => ids.map(tilePath)),
+    ...GUNS.map(gunPath),
+  ];
+}
+
 /** Starts (once) and returns the preload. Never rejects; missing files are counted in `failed`. */
 export function loadAssets(): Promise<Assets> {
   return pending ??= (async () => {
     let loaded = 0, failed = 0;
     const count = <T>(value: T | null): T | null => { if (value) loaded++; else failed++; return value; };
-    const characterUrl = (who: Character, pose: Pose | 'stand') =>
-      assetUrl(`${CHARACTERS[who].folder}/${CHARACTERS[who].file}_${pose}.png`);
     const loadCharacter = async (who: Character, pose: Pose | 'stand') => {
-      const image = count(await loadImage(characterUrl(who, pose)));
+      const image = count(await loadImage(assetUrl(characterPath(who, pose))));
       return image ? character(image, who, pose) : null;
     };
-    const poses: Pose[] = ['gun', 'machine', 'silencer', 'hold'];
+    const loadTrimmed = async (path: string) => {
+      const image = count(await loadImage(assetUrl(path)));
+      return image ? trimmed(image) : null;
+    };
+    const poses = PLAYER_POSES;
     const enemyIds = Object.keys(ENEMY_SPRITES) as EnemyId[];
     const groups = Object.keys(TILES) as TileGroup[];
     const [playerSprites, enemySprites, tileSprites, weaponSprites] = await Promise.all([
       Promise.all(poses.map(pose => loadCharacter('soldier', pose))),
       Promise.all(enemyIds.map(id => loadCharacter(...ENEMY_SPRITES[id]))),
-      Promise.all(groups.map(group => Promise.all(TILES[group].map(async id => {
-        const image = count(await loadImage(assetUrl(`Tiles/tile_${String(id).padStart(2, '0')}.png`)));
-        return image ? trimmed(image) : null;
-      })))),
+      Promise.all(groups.map(group => Promise.all(TILES[group].map(id => loadTrimmed(tilePath(id)))))),
       // The shop shows these as <img> thumbnails; preloading keeps them in the memory cache.
-      Promise.all(GUNS.map(async gun => {
-        const image = count(await loadImage(assetUrl(`weapon_${gun}.png`)));
-        return image ? trimmed(image) : null;
-      })),
+      Promise.all(GUNS.map(gun => loadTrimmed(gunPath(gun)))),
     ]);
     return {
       weapons: Object.fromEntries(GUNS.map((gun, i) => [gun, weaponSprites[i]])) as Record<Gun, Sprite | null>,

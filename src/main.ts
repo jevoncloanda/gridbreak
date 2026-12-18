@@ -5,7 +5,7 @@ import { Synth } from './audio/synth';
 import { Effects } from './render/effects';
 import { ArenaCanvas } from './render/canvas';
 import { loadAssets } from './render/assets';
-import { loadSave, writeSave } from './storage/save';
+import { loadSave, recordRun, writeSave, type RunTally } from './storage/save';
 import { Hud } from './ui/hud';
 import { showMenu } from './ui/menus';
 import { showShop } from './ui/shop-ui';
@@ -24,6 +24,7 @@ window.addEventListener('pointerdown', () => synth.unlock());
 window.addEventListener('keydown', () => synth.unlock());
 let state = createGame(1, override);
 let title = true, paused = false, dash = false, accumulator = 0, loading = true;
+let tally: RunTally = { kills: 0, won: false };
 loadAssets().then(assets => {
   canvas.setAssets(assets);
   loading = false;
@@ -36,8 +37,13 @@ const hud = new Hud(hudRoot, { pause: togglePause, mute });
 function clearInput() { keys.clear(); touch.reset(); dash = false; accumulator = 0; }
 function running() { return !title && !paused && state.phase === 'wave'; }
 function restart() {
-  state = createGame(Math.random() * 0x100000000 >>> 0, override);
+  // Bank an abandoned run's kills before replacing it.
+  if (!title) { recordRun(save, state, tally, false); writeSave(save); }
+  state = createGame(Math.random() * 0x100000000 >>> 0, override, { weapon: save.weapon, difficulty: save.difficulty });
   state.events = [];
+  tally = { kills: 0, won: false };
+  save.runs++;
+  writeSave(save);
   effects.reset();
   synth.reset();
   title = false;
@@ -64,6 +70,7 @@ function refresh() {
     play: restart, resume: togglePause, restart, mute,
     shake: () => { save.shake = !save.shake; writeSave(save); refresh(); },
     endless: () => { continueEndless(state); refresh(); },
+    loadout: choice => { Object.assign(save, choice); writeSave(save); },
   });
 }
 const movement = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'];
@@ -105,8 +112,7 @@ function frame(now: number) {
       }
       if (effects.hitStop > 0) accumulator = 0;
       if (state.phase !== 'wave') {
-        save.highScore = Math.max(save.highScore, state.wave * 100 + state.player.level * 25 + state.player.scrap);
-        save.bestWave = Math.max(save.bestWave, state.wave);
+        recordRun(save, state, tally, true);
         writeSave(save);
         refresh();
       }

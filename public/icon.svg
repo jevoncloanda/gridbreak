@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>GRIDBREAK</title>
+  <!-- Full-bleed background so the icon is safe as a maskable icon; artwork stays inside the central 80%. -->
+  <rect width="512" height="512" fill="#0b0f17"/>
+  <g stroke="#233047" stroke-width="6">
+    <path d="M96 0v512M176 0v512M256 0v512M336 0v512M416 0v512M0 96h512M0 176h512M0 256h512M0 336h512M0 416h512"/>
+  </g>
+  <rect x="108" y="108" width="296" height="296" rx="18" fill="none" stroke="#63afc7" stroke-width="10"/>
+  <path d="M176 336 336 176" stroke="#ffc23d" stroke-width="22" stroke-linecap="round"/>
+  <path d="M216 176h-40v40M296 336h40v-40" fill="none" stroke="#ff5470" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="256" cy="256" r="58" fill="#0b0f17" stroke="#73eaff" stroke-width="14"/>
+  <path d="M256 228 284 268h-56z" fill="#d9faff"/>
+</svg>

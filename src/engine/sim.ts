@@ -1,20 +1,34 @@
 import { tickCombat, damagePlayer } from "./combat";
 import { ENEMIES, CHARGE_TELEGRAPH, SPAWN_TELEGRAPH } from "./data/enemies";
+import { DIFFICULTIES, isDifficulty, isStartingWeapon, type StartingWeapon } from './data/difficulty';
 import { CAMPAIGN_WAVES, waveDefinition, type WaveDefinition } from "./data/waves";
 import { openShop } from "./shop";
-import type { EnemyId } from "./types";
+import type { Difficulty, EnemyId } from "./types";
 import { mulberry32 } from './rng';
 import type { Body, Enemy, GameState, InputSnapshot, Vec } from './types';
 export const ARENA = { width: 1600, height: 1200 } as const;
 export const FIXED_DT = 1 / 60;
 export const DASH_DURATION = 0.18;
 export const DASH_COOLDOWN = 2.5;
-export function createGame(seed = 1, waveDurationOverride?: number): GameState {
+export interface RunSetup { weapon?: StartingWeapon; difficulty?: Difficulty }
+/** Unknown weapons or difficulties (for example from an old save) fall back to Pulse on Standard. */
+export function createGame(seed = 1, waveDurationOverride?: number, setup: RunSetup = {}): GameState {
+  const weapon = isStartingWeapon(setup.weapon) ? setup.weapon : 'pulse';
+  const difficulty = isDifficulty(setup.difficulty) ? setup.difficulty : 'standard';
   return { rng: mulberry32(seed), player: { x: 800, y: 600, radius: 14, hp: 100,
     stats: { maxHp: 100, speed: 240, armor: 0, dodge: 0, crit: 0.05, damage: 1, haste: 1, regen: 0 },
-    dashTime: 0, dashCooldown: 0, heading: { x: 1, y: 0 }, weapons: [{ kind: 'pulse', tier: 1, cooldown: 0 }], scrap: 0, xp: 0, level: 1 },
+    dashTime: 0, dashCooldown: 0, heading: { x: 1, y: 0 }, weapons: [{ kind: weapon, tier: 1, cooldown: 0 }], scrap: 0, xp: 0, level: 1 },
     enemies: [], projectiles: [], gems: [], shop: { slots: [], locked: false, rerolls: 0, picks: [], pendingLevels: 0 },
-    phase: 'wave', waveDurationOverride, wave: 1, time: 0, spawnClock: 0, nextId: 1, won: false, bossDefeated: false };
+    phase: 'wave', waveDurationOverride, wave: 1, time: 0, spawnClock: 0, nextId: 1, won: false, bossDefeated: false,
+    difficulty, kills: 0 };
+}
+/** Spawn HP for an enemy on the current wave and difficulty; also the boss meter's maximum. */
+export function enemyMaxHp(state: GameState, kind: EnemyId): number {
+  return ENEMIES[kind].hp * waveDefinition(state.wave).hpScale * DIFFICULTIES[state.difficulty].hpScale;
+}
+/** Scrap dropped by one kill, after the difficulty bonus. */
+export function killScrap(state: GameState, kind: EnemyId): number {
+  return Math.round(ENEMIES[kind].scrap * DIFFICULTIES[state.difficulty].scrapScale);
 }
 export function clampBody(b: Body): void {
   b.x = Math.max(b.radius, Math.min(ARENA.width - b.radius, b.x));
@@ -70,7 +84,7 @@ export const ENTITY_LIMITS = { enemies: 96, projectiles: 512, gems: 192 } as con
 function spawn(state: GameState, kind: EnemyId, x: number, y: number, wave: WaveDefinition): void {
   if (state.enemies.length >= ENTITY_LIMITS.enemies) return;
   const def = ENEMIES[kind];
-  const e: Enemy = { id: state.nextId++, kind, x, y, radius: def.radius, hp: def.hp * wave.hpScale,
+  const e: Enemy = { id: state.nextId++, kind, x, y, radius: def.radius, hp: def.hp * wave.hpScale * DIFFICULTIES[state.difficulty].hpScale,
     damage: def.damage * wave.damageScale, speed: def.speed, spawnTime: SPAWN_TELEGRAPH,
     slow: 0, impulse: { x: 0, y: 0 }, chargeHeading: { x: 0, y: 0 }, actionTime: 1.4, chargeTime: 0, chargeTell: 0 };
   clampBody(e); state.enemies.push(e);
@@ -83,7 +97,7 @@ function spawnWave(s: GameState, wave: WaveDefinition, dt: number): void {
   if (s.time >= (s.waveDurationOverride ?? wave.duration)) return;
   s.spawnClock -= dt;
   if (s.spawnClock > 0) return;
-  s.spawnClock += wave.interval;
+  s.spawnClock += wave.interval / DIFFICULTIES[s.difficulty].spawnRate;
   const angle = s.rng.next() * Math.PI * 2;
   const range = 260 + s.rng.next() * 160;
   spawn(s, wave.roster[Math.floor(s.rng.next() * wave.roster.length)],
@@ -141,9 +155,10 @@ function collectDrops(s: GameState, dt: number): void {
     const e = s.enemies[i];
     if (e.hp > 0) { s.enemies[alive++] = e; continue; }
     s.events?.push({ type: 'kill', kind: e.kind, x: e.x, y: e.y });
-    const def = ENEMIES[e.kind];
-    if (s.gems.length < ENTITY_LIMITS.gems) s.gems.push({ x: e.x, y: e.y, radius: 5, scrap: def.scrap, xp: def.xp });
-    else reward(s, def.scrap, def.xp);
+    s.kills++;
+    const def = ENEMIES[e.kind], scrap = killScrap(s, e.kind);
+    if (s.gems.length < ENTITY_LIMITS.gems) s.gems.push({ x: e.x, y: e.y, radius: 5, scrap, xp: def.xp });
+    else reward(s, scrap, def.xp);
     if (e.kind === 'apex') s.bossDefeated = true;
     if (e.kind === "splitter") (splitters ??= []).push(e);
   }

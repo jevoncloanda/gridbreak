@@ -1,6 +1,5 @@
 import { CAMPAIGN_WAVES, waveDefinition } from '../engine/data/waves';
-import { ENEMIES } from '../engine/data/enemies';
-import { DASH_COOLDOWN } from '../engine/sim';
+import { DASH_COOLDOWN, enemyMaxHp } from '../engine/sim';
 import type { GameState } from '../engine/types';
 import { SCRAP_ICON } from '../render/assets';
 import { MUTED_ICON, PAUSE_ICON, SOUND_ICON } from './icons';
@@ -71,7 +70,7 @@ export class Hud {
     const apex = state.enemies.find(enemy => enemy.kind === 'apex');
     this.bossRoot.hidden = !apex;
     if (apex) {
-      const max = ENEMIES.apex.hp * waveDefinition(wave).hpScale;
+      const max = enemyMaxHp(state, 'apex');
       this.boss(apex.hp, max, `${Math.ceil(apex.hp)} / ${Math.ceil(max)}`);
     }
     this.hp(player.hp, player.stats.maxHp, `${Math.max(0, Math.ceil(player.hp))} / ${player.stats.maxHp}`);

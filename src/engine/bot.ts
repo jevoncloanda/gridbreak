@@ -1,4 +1,4 @@
-import { createGame, direction, FIXED_DT, step } from './sim';
+import { createGame, direction, FIXED_DT, step, type RunSetup } from './sim';
 import { buyOffer, chooseUpgrade, leaveShop } from './shop';
 import type { GameState, InputSnapshot } from './types';
 export function botInput(s: GameState): InputSnapshot {
@@ -30,8 +30,8 @@ export function botShop(s: GameState): void {
   }
   if (!leaveShop(s)) throw new Error('Bot failed to leave shop');
 }
-export function runBot(seed: number, observe?: (state: GameState, tick: number) => void): GameState {
-  const s = createGame(seed);
+export function runBot(seed: number, observe?: (state: GameState, tick: number) => void, setup?: RunSetup): GameState {
+  const s = createGame(seed, undefined, setup);
   let input: InputSnapshot = { move: { x: 0, y: 0 } };
   for (let tick = 0; tick < 60 * 300; tick++) {
     if (s.phase === 'shop') botShop(s);

@@ -95,6 +95,16 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   expect(Number(await arena.getAttribute('data-assets-loaded'))).toBeGreaterThan(20);
   const mute = title.getByRole('button', { name: 'Mute audio' });
   await expect(mute).toHaveAttribute('aria-pressed', 'false');
+  // Non-default loadout: the choice must reach the engine and persist.
+  const scattergun = title.getByRole('radio', { name: /^Scattergun/ });
+  const hardcore = title.getByRole('radio', { name: /^Hardcore/ });
+  await expect(title.getByRole('radio', { name: /^Pulse Pistol/ })).toBeChecked();
+  await expect(title.getByRole('radio', { name: /^Standard/ })).toBeChecked();
+  await scattergun.check();
+  await hardcore.check();
+  await expect(scattergun).toBeChecked();
+  await expect(hardcore).toBeChecked();
+  await expectViewportFit(page, '.menu-title');
   if (isMobile) {
     await mute.tap();
     await title.getByRole('button', { name: 'Play' }).tap();
@@ -177,20 +187,40 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   await expect(offers.getByRole('heading')).toHaveText(offerNames);
   await shop.getByRole('button', { name: 'Unlock offers' }).click();
   await expect(shop.getByRole('button', { name: 'Lock offers' })).toBeVisible();
+  await expect(shop.locator('.inv-chip')).toHaveText(['Scatter Tier 1']);
 
   const next = shop.getByRole('button', { name: 'Start Wave 2' });
-  while (await next.isDisabled()) {
-    await shop.getByRole('button', { name: /: Choose$/ }).first().click();
+  if (isMobile) {
+    await expect(shop.locator('.keycap').first()).toBeHidden();
+    while (await next.isDisabled()) await shop.getByRole('button', { name: /: Choose$/ }).first().tap();
+    await next.tap();
+  } else {
+    // Keyboard shortcuts: 1 takes the first upgrade, Enter starts the wave from anywhere but another button.
+    await expect(next.locator('.keycap')).toBeVisible();
+    while (await next.isDisabled()) {
+      const note = shop.locator('.section-note', { hasText: 'remaining' });
+      const before = await note.textContent();
+      await page.keyboard.press('1');
+      await expect.poll(async () => await next.isEnabled() || await note.textContent() !== before).toBe(true);
+    }
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press('Enter');
   }
-  await next.click();
   await expect(shop).toBeHidden();
   await expect(wave).toHaveText('Wave 2');
 
   const record = await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? 'null'), saveKey);
-  expect(record).toMatchObject({ bestWave: 1, muted: true });
+  expect(record).toMatchObject({
+    bestWave: 1, muted: true, runs: 1, victories: 0, weapon: 'scatter', difficulty: 'hardcore',
+    bestWaveByDifficulty: { standard: 0, hardcore: 1 },
+  });
   expect(record.highScore).toBeGreaterThan(0);
+  expect(record.kills).toBeGreaterThanOrEqual(0);
   await page.reload();
   await expect(title).toBeVisible();
   await expect(mute).toHaveAttribute('aria-pressed', 'true');
-  await expect(title.locator('.run-summary dd')).toHaveText([String(record.highScore), '1']);
+  await expect(scattergun).toBeChecked();
+  await expect(hardcore).toBeChecked();
+  await expect(title.locator('.run-summary dd')).toHaveText(
+    [String(record.highScore), '1', '0', String(record.kills), '0', '1']);
 });

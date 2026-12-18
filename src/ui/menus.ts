@@ -1,11 +1,17 @@
-import type { GameState } from '../engine/types';
-import type { SaveData } from '../storage/save';
+import { DIFFICULTIES, STARTING_WEAPONS, type StartingWeapon } from '../engine/data/difficulty';
+import type { Difficulty, GameState } from '../engine/types';
+import { WEAPON_ICON } from '../render/assets';
+import { WEAPON_COLOR } from '../render/sprites';
+import { runScore, type SaveData } from '../storage/save';
+import { WEAPON_GLYPHS } from './icons';
 
 type View = 'title' | 'pause' | 'dead' | 'victory';
 type Actions = {
   play: () => void; resume: () => void; restart: () => void;
   mute: () => void; shake: () => void; endless: () => void;
+  loadout: (choice: { weapon: StartingWeapon } | { difficulty: Difficulty }) => void;
 };
+type ButtonAction = Exclude<keyof Actions, 'loadout'>;
 
 const content: Record<View, { title: string; caption: string; eyebrow: string }> = {
   title: { title: 'GRIDBREAK', eyebrow: 'Arena Survival', caption: 'Survive ten waves. Spend Scrap between waves. Defeat the Apex Core.' },
@@ -14,56 +20,121 @@ const content: Record<View, { title: string; caption: string; eyebrow: string }>
   victory: { title: 'Victory', eyebrow: 'Campaign complete', caption: 'Apex Core defeated. Enter Endless to see how far you can go.' },
 };
 
+const LOADOUTS: Record<StartingWeapon, { name: string; role: string }> = {
+  pulse: { name: 'Pulse Pistol', role: 'Long-range single shots' },
+  scatter: { name: 'Scattergun', role: 'Close-range spread' },
+  arc: { name: 'Arc Blade', role: 'Chains between targets' },
+  rail: { name: 'Rail Lance', role: 'Slow, piercing shots' },
+};
+const DIFFICULTY_ROLE: Record<Difficulty, string> = {
+  standard: 'The intended campaign',
+  hardcore: '+35% enemy HP, +20% spawns, +20% Scrap',
+};
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function option(group: string, value: string, name: string, role: string, checked: boolean, art: HTMLElement | null, onPick: () => void): HTMLLabelElement {
+  const label = el('label', 'choice');
+  const input = el('input');
+  input.type = 'radio';
+  input.name = group;
+  input.value = value;
+  input.checked = checked;
+  input.dataset.focusKey = `${group}:${value}`;
+  input.addEventListener('change', () => { if (input.checked) onPick(); });
+  const text = el('span', 'choice-text');
+  text.append(el('span', 'choice-name', name), el('span', 'choice-role', role));
+  label.append(input);
+  if (art) label.append(art);
+  label.append(text);
+  return label;
+}
+
+function weaponArt(weapon: StartingWeapon): HTMLElement {
+  const art = el('span', 'choice-art');
+  art.style.setProperty('--weapon', WEAPON_COLOR[weapon]);
+  const icon = WEAPON_ICON[weapon];
+  if (icon) {
+    const img = el('img');
+    img.src = icon;
+    img.alt = '';
+    art.append(img);
+  } else art.innerHTML = WEAPON_GLYPHS[weapon];
+  return art;
+}
+
+function loadoutPicker(save: SaveData, actions: Actions): HTMLElement {
+  const form = el('form', 'loadout');
+  form.addEventListener('submit', event => event.preventDefault());
+  const weapons = el('fieldset', 'choice-group weapon-choices');
+  weapons.append(el('legend', undefined, 'Starting weapon'));
+  for (const weapon of STARTING_WEAPONS) {
+    const { name, role } = LOADOUTS[weapon];
+    weapons.append(option('weapon', weapon, name, role, save.weapon === weapon, weaponArt(weapon), () => actions.loadout({ weapon })));
+  }
+  const difficulty = el('fieldset', 'choice-group difficulty-choices');
+  difficulty.append(el('legend', undefined, 'Difficulty'));
+  for (const id of Object.keys(DIFFICULTIES) as Difficulty[]) {
+    const choice = option('difficulty', id, DIFFICULTIES[id].name, DIFFICULTY_ROLE[id], save.difficulty === id, null, () => actions.loadout({ difficulty: id }));
+    choice.classList.add(`difficulty-${id}`);
+    difficulty.append(choice);
+  }
+  form.append(weapons, difficulty);
+  return form;
+}
+
 export function showMenu(root: HTMLElement, view: View, state: GameState, save: SaveData, loading: boolean, actions: Actions): void {
   const { title, caption, eyebrow } = content[view];
-  const panel = document.createElement('section');
-  panel.className = `panel menu-panel menu-${view}`;
+  const panel = el('section', `panel menu-panel menu-${view}`);
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-modal', 'true');
   panel.setAttribute('aria-labelledby', 'menu-heading');
-  panel.innerHTML = `<header><p class="eyebrow">${eyebrow}</p><h1 id="menu-heading">${title}</h1><p>${caption}</p></header>`;
-  const summary = document.createElement('dl');
-  summary.className = 'run-summary';
-  const entries: [string, number][] = [['High score', save.highScore], ['Best wave', save.bestWave]];
-  if (view === 'dead' || view === 'victory') entries.unshift(['Wave', state.wave], ['Score', state.wave * 100 + state.player.level * 25 + state.player.scrap]);
+  const header = el('header');
+  const heading = el('h1', undefined, title);
+  heading.id = 'menu-heading';
+  header.append(el('p', 'eyebrow', eyebrow), heading, el('p', undefined, caption));
+  panel.append(header);
+  if (view === 'title') panel.append(loadoutPicker(save, actions));
+
+  const summary = el('dl', 'run-summary');
+  const entries: [string, number][] = view === 'title'
+    ? [['High score', save.highScore], ['Runs', save.runs], ['Victories', save.victories], ['Kills', save.kills],
+      ['Best wave, Standard', save.bestWaveByDifficulty.standard], ['Best wave, Hardcore', save.bestWaveByDifficulty.hardcore]]
+    : [['High score', save.highScore], [`Best wave, ${DIFFICULTIES[state.difficulty].name}`, save.bestWaveByDifficulty[state.difficulty]]];
+  if (view === 'dead' || view === 'victory') entries.unshift(['Wave', state.wave], ['Score', runScore(state)]);
   for (const [label, value] of entries) {
-    const entry = document.createElement('div');
-    const term = document.createElement('dt');
-    const number = document.createElement('dd');
-    term.textContent = label;
-    number.textContent = String(value);
-    entry.append(term, number);
+    const entry = el('div');
+    entry.append(el('dt', undefined, label), el('dd', undefined, String(value)));
     summary.append(entry);
   }
+  if (view === 'title') summary.classList.add('lifetime');
   panel.append(summary);
   if (view === 'title' || view === 'pause') {
-    const controls = document.createElement('p');
-    controls.className = 'muted';
-    controls.textContent = 'Move: WASD / arrows · Dash: Space / Shift · Pause: Esc / P. On touch, drag on the left to move.';
-    panel.append(controls);
+    panel.append(el('p', 'muted', 'Move: WASD / arrows. Dash: Space / Shift. Pause: Esc / P. On touch, drag on the left to move.'));
   }
-  const footer = document.createElement('footer');
-  footer.className = 'panel-actions';
-  const add = (key: keyof Actions, label: string, options: { primary?: boolean; pressed?: boolean } = {}) => {
-    const button = document.createElement('button');
+  const footer = el('footer', 'panel-actions');
+  const add = (key: ButtonAction, label: string, options: { primary?: boolean; pressed?: boolean } = {}) => {
+    const button = el('button', options.primary ? 'primary' : undefined, label);
     button.type = 'button';
-    button.textContent = label;
     button.dataset.action = key;
-    if (options.primary) button.className = 'primary';
+    button.dataset.focusKey = key;
     if (options.pressed !== undefined) button.setAttribute('aria-pressed', String(options.pressed));
     button.onclick = actions[key];
     footer.append(button);
+    return button;
   };
   if (view === 'title') {
-    add('play', 'Play', { primary: true });
-    const play = footer.lastElementChild as HTMLButtonElement;
+    const play = add('play', 'Play', { primary: true });
     play.disabled = loading;
     if (loading) {
       play.setAttribute('aria-busy', 'true');
-      const status = document.createElement('p');
-      status.className = 'menu-loading';
+      const status = el('p', 'menu-loading', 'Loading arena art');
       status.setAttribute('role', 'status');
-      status.textContent = 'Loading arena art';
       panel.append(status);
     }
   }
@@ -73,8 +144,8 @@ export function showMenu(root: HTMLElement, view: View, state: GameState, save: 
   add('mute', 'Mute audio', { pressed: save.muted });
   add('shake', 'Screen shake', { pressed: save.shake });
   panel.append(footer);
-  const oldAction = root.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.action : undefined;
+  const oldKey = root.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focusKey : undefined;
   root.replaceChildren(panel);
-  const target = Array.from(footer.querySelectorAll('button')).find(button => button.dataset.action === oldAction);
-  (target ?? footer.querySelector<HTMLButtonElement>('.primary'))?.focus({ preventScroll: true });
+  const target = oldKey ? Array.from(panel.querySelectorAll<HTMLElement>('[data-focus-key]')).find(node => node.dataset.focusKey === oldKey) : undefined;
+  (target ?? footer.querySelector<HTMLButtonElement>('.primary:not(:disabled)'))?.focus({ preventScroll: true });
 }

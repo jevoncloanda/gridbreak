@@ -15,6 +15,35 @@ const percentage = new Set(['dodge', 'crit', 'damage', 'haste']);
 
 type Stat = { text: string; tone?: 'up' | 'down' };
 
+/** Buttons reachable from the keyboard in the shop that is currently on screen. */
+interface Shortcuts {
+  panel: HTMLElement;
+  /** Index 0 is key 1: upgrade picks while levelling, otherwise the offer slots. */
+  digits: (HTMLButtonElement | undefined)[];
+  reroll: HTMLButtonElement | undefined;
+  start: HTMLButtonElement | undefined;
+}
+let active: Shortcuts | undefined;
+
+// One listener for the page's lifetime; each render swaps the target buttons.
+window.addEventListener('keydown', event => {
+  const shortcuts = active;
+  if (!shortcuts?.panel.isConnected || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  if (target?.closest('input, textarea, select, [contenteditable]')) return;
+  let button: HTMLButtonElement | undefined;
+  if (/^[1-9]$/.test(event.key)) button = shortcuts.digits[Number(event.key) - 1];
+  else if (event.key === 'r' || event.key === 'R') button = shortcuts.reroll;
+  else if (event.key === 'Enter') {
+    // Enter keeps its native meaning on any other focused button, so keyboard users can still buy with it.
+    if (target instanceof HTMLButtonElement && target !== shortcuts.start) return;
+    button = shortcuts.start;
+  }
+  if (!button) return;
+  event.preventDefault();
+  if (!button.disabled) button.click();
+});
+
 function itemStats(item: ItemId): Stat[] {
   return Object.entries(ITEMS[item].stats).map(([stat, value]) => {
     const percent = percentage.has(stat);
@@ -98,11 +127,18 @@ function statList(stats: Stat[]): HTMLUListElement {
 }
 
 /** Button with a label and an optional Scrap cost, separated by layout rather than glyphs. */
-function makeButton(label: string, action: () => void, disabled = false, cost?: number): HTMLButtonElement {
+function makeButton(label: string, action: () => void, disabled = false, cost?: number, key?: string): HTMLButtonElement {
   const button = el('button');
   button.type = 'button';
   button.disabled = disabled;
   button.onclick = action;
+  if (key) {
+    // Desktop-only hint; hidden from the accessible name, which aria-keyshortcuts carries instead.
+    const cap = el('kbd', 'keycap', key);
+    cap.setAttribute('aria-hidden', 'true');
+    button.append(cap);
+    button.setAttribute('aria-keyshortcuts', key === 'Enter' ? 'Enter' : key.toUpperCase());
+  }
   button.append(el('span', 'button-label', label));
   if (cost !== undefined) {
     button.append(' ');
@@ -143,19 +179,23 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
     return grid;
   };
 
-  if (shop.pendingLevels > 0) {
+  const shortcuts: Shortcuts = { panel, digits: [], reroll: undefined, start: undefined };
+  const leveling = shop.pendingLevels > 0;
+  if (leveling) {
     const picks = section('Level up: choose an upgrade', 'shop-grid upgrade-grid', `${shop.pendingLevels} remaining`);
     shop.picks.forEach((item, index) => {
       const name = ITEMS[item].name;
       const card = el('article', 'shop-card upgrade-card tier-item');
-      const button = makeButton('Choose', act(() => chooseUpgrade(state, index)));
+      const button = makeButton('Choose', act(() => chooseUpgrade(state, index)), false, undefined, String(index + 1));
       button.classList.add('buy');
       button.setAttribute('aria-label', `${name}: Choose`);
+      shortcuts.digits.push(button);
       card.append(itemArt(item), el('h3', undefined, name), statList(itemStats(item)), button);
       picks.append(card);
     });
-    const reroll = makeButton('Reroll upgrades', act(() => rerollUpgrades(state)), player.scrap < UPGRADE_REROLL, UPGRADE_REROLL);
+    const reroll = makeButton('Reroll upgrades', act(() => rerollUpgrades(state)), player.scrap < UPGRADE_REROLL, UPGRADE_REROLL, 'R');
     reroll.classList.add('ghost');
+    shortcuts.reroll = reroll;
     panel.append(reroll);
   }
 
@@ -179,18 +219,20 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
     }
     const affordable = player.scrap >= offer.price;
     const eligible = canBuyOffer(state, index);
+    const key = leveling ? undefined : String(index + 1);
     let button: HTMLButtonElement;
     if (eligible) {
-      button = makeButton('Buy', act(() => buyOffer(state, index)), false, offer.price);
+      button = makeButton('Buy', act(() => buyOffer(state, index)), false, offer.price, key);
       button.classList.add('buy', 'primary');
       button.setAttribute('aria-label', `${name}: Buy ${offer.price} Scrap`);
     } else {
       const reason = affordable ? 'Inventory full' : `Need ${offer.price - player.scrap} more`;
-      button = makeButton(reason, () => undefined, true, affordable ? undefined : offer.price);
+      button = makeButton(reason, () => undefined, true, affordable ? undefined : offer.price, key);
       button.classList.add('buy');
       button.setAttribute('aria-label', `${name}: ${affordable ? 'Inventory full' : `${offer.price} Scrap needed`}`);
       card.classList.add('is-unavailable');
     }
+    if (!leveling) shortcuts.digits[index] = button;
     card.append(art, el('h3', undefined, name), statList(weapon ? weaponStats(offer.weapon, offer.tier) : itemStats(offer.item)), button);
     offers.append(card);
   });
@@ -215,9 +257,12 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
   });
   lock.setAttribute('aria-pressed', String(shop.locked));
   lock.title = 'Keep unsold offers for the next shop';
-  const reroll = makeButton('Reroll offers', act(() => rerollShop(state)), shop.locked || player.scrap < cost, cost);
-  const next = makeButton(`Start Wave ${state.wave + 1}`, act(() => leaveShop(state)), shop.pendingLevels > 0);
+  const reroll = makeButton('Reroll offers', act(() => rerollShop(state)), shop.locked || player.scrap < cost, cost, leveling ? undefined : 'R');
+  const next = makeButton(`Start Wave ${state.wave + 1}`, act(() => leaveShop(state)), leveling, undefined, 'Enter');
   next.classList.add('primary', 'start');
+  if (!leveling) shortcuts.reroll = reroll;
+  shortcuts.start = next;
+  active = shortcuts;
   controls.append(lock, reroll, next);
   panel.append(controls);
 

@@ -14,7 +14,8 @@ export type Offer = { kind: 'weapon'; weapon: WeaponId; tier: Tier; price: numbe
 export interface Shop { slots: (Offer | null)[]; locked: boolean; rerolls: number; picks: ItemId[]; pendingLevels: number }
 export interface InputSnapshot { move: Vec; dash?: boolean }
 export type RunPhase = 'wave' | 'shop' | 'victory' | 'dead';
-export interface GameState { rng: Random; player: Player; enemies: Enemy[]; projectiles: Projectile[]; gems: Gem[]; shop: Shop; phase: RunPhase; waveDurationOverride?: number; events?: FrameEvent[]; wave: number; time: number; spawnClock: number; nextId: number; won: boolean; bossDefeated: boolean }
+export type Difficulty = 'standard' | 'hardcore';
+export interface GameState { rng: Random; player: Player; enemies: Enemy[]; projectiles: Projectile[]; gems: Gem[]; shop: Shop; phase: RunPhase; waveDurationOverride?: number; events?: FrameEvent[]; wave: number; time: number; spawnClock: number; nextId: number; won: boolean; bossDefeated: boolean; difficulty: Difficulty; kills: number }
 export type ItemId = 'plating' | 'thrusters' | 'shield' | 'phase' | 'scope' | 'amplifier' | 'capacitor' | 'repair' | 'overclock' | 'bulwark' | 'glassLens' | 'lightFrame';
 export interface ItemDefinition { name: string; price: number; stats: Partial<Stats> }
 
