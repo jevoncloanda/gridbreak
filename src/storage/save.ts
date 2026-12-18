@@ -1,4 +1,6 @@
+import { bossMilestoneRank } from '../engine/data/bosses';
 import { DIFFICULTIES, isDifficulty, isStartingWeapon, type StartingWeapon } from '../engine/data/difficulty';
+import { isDateKey } from '../engine/seed';
 import type { Difficulty, GameState } from '../engine/types';
 
 export interface SaveData {
@@ -14,7 +16,13 @@ export interface SaveData {
   /** Last chosen loadout, restored on the title screen. */
   weapon: StartingWeapon;
   difficulty: Difficulty;
+  /** Highest boss wave defeated per difficulty (0 for none), labelled by `bossMilestoneLabel`. */
+  bestBoss: Record<Difficulty, number>;
+  /** Best Daily Challenge wave for one UTC date; a newer date replaces it, so it never grows. */
+  dailyBest: DailyBest | null;
 }
+
+export interface DailyBest { date: string; wave: number }
 
 /** The key keeps its v1 name; new fields are additive and missing ones read as defaults. */
 export const SAVE_KEY = 'gridbreak_save_v1';
@@ -25,6 +33,7 @@ export function defaultSave(): SaveData {
   return {
     highScore: 0, bestWave: 0, muted: false, shake: true, runs: 0, victories: 0, kills: 0,
     bestWaveByDifficulty: { standard: 0, hardcore: 0 }, weapon: 'pulse', difficulty: 'standard',
+    bestBoss: { standard: 0, hardcore: 0 }, dailyBest: null,
   };
 }
 
@@ -50,6 +59,10 @@ export function parseSave(raw: string | null): SaveData {
   save.bestWave = Math.max(record(value.bestWave), ...difficulties.map(d => save.bestWaveByDifficulty[d]));
   if (isStartingWeapon(value.weapon)) save.weapon = value.weapon;
   if (isDifficulty(value.difficulty)) save.difficulty = value.difficulty;
+  const bestBoss = value.bestBoss && typeof value.bestBoss === 'object' ? value.bestBoss as Record<string, unknown> : {};
+  for (const difficulty of difficulties) save.bestBoss[difficulty] = bossMilestoneRank(record(bestBoss[difficulty]));
+  const daily = value.dailyBest && typeof value.dailyBest === 'object' ? value.dailyBest as Record<string, unknown> : null;
+  if (daily && isDateKey(daily.date) && record(daily.wave) > 0) save.dailyBest = { date: daily.date, wave: record(daily.wave) };
   return save;
 }
 
@@ -68,9 +81,11 @@ export interface RunTally { kills: number; won: boolean }
 
 /**
  * Folds a run's progress into the lifetime save. `finished` is true at a wave end,
- * death or victory; an abandoned mid-wave run only contributes its kills.
+ * death or victory; an abandoned mid-wave run only contributes its kills. `daily` is the
+ * run's Daily Challenge date, if it is one. Boss records count as soon as the boss falls.
  */
-export function recordRun(save: SaveData, state: GameState, tally: RunTally, finished: boolean): void {
+export function recordRun(save: SaveData, state: GameState, tally: RunTally, finished: boolean, daily?: string): void {
+  save.bestBoss[state.difficulty] = Math.max(save.bestBoss[state.difficulty], bossMilestoneRank(state.bestBossWave));
   save.kills += Math.max(0, state.kills - tally.kills);
   tally.kills = state.kills;
   if (state.won && !tally.won) { save.victories++; tally.won = true; }
@@ -78,4 +93,7 @@ export function recordRun(save: SaveData, state: GameState, tally: RunTally, fin
   save.highScore = Math.max(save.highScore, runScore(state));
   save.bestWave = Math.max(save.bestWave, state.wave);
   save.bestWaveByDifficulty[state.difficulty] = Math.max(save.bestWaveByDifficulty[state.difficulty], state.wave);
+  if (daily && isDateKey(daily)) {
+    save.dailyBest = { date: daily, wave: Math.max(save.dailyBest?.date === daily ? save.dailyBest.wave : 0, state.wave) };
+  }
 }

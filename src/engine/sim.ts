@@ -37,7 +37,7 @@ export function createGame(seed = 1, waveDurationOverride?: number, setup: RunSe
     enemies: [], projectiles: [], gems: [], pickups: [], barrels: [], hazards: [], propDamage: new Map(), crateSalvage: 0,
     shop: { slots: [], locked: false, rerolls: 0, repairs: 0, overcharges: 0, picks: [], pendingLevels: 0 },
     phase: 'wave', waveDurationOverride, wave: 1, time: 0, spawnClock: 0, nextId: 1, won: false, bossDefeated: false,
-    bossSpawned: false, difficulty, kills: 0,
+    bossSpawned: false, difficulty, kills: 0, bestBossWave: 0,
   };
   spawnWaveFeatures(state);
   return state;
@@ -535,6 +535,7 @@ function collectDrops(s: GameState, dt: number): void {
     const remainingBosses = s.enemies.some(e => e.kind === 'apex' && e.hp > 0);
     if (!remainingBosses) {
       s.bossDefeated = true;
+      if (isBossWave(s.wave)) s.bestBossWave = Math.max(s.bestBossWave, s.wave);
       const last = bossKills[bossKills.length - 1];
       dropSpecialRelic(s, last.x, last.y, 3);
     }

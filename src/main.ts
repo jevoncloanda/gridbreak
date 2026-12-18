@@ -11,6 +11,8 @@ import { assetFiles, assetUrl, loadAssets } from './render/assets';
 import { loadSave, recordRun, writeSave, type RunTally } from './storage/save';
 import { Hud } from './ui/hud';
 import { showMenu } from './ui/menus';
+import { readSeedParam, replaceSeedParam, seedLink } from './ui/share';
+import { dailySeedCode, randomSeedCode, seedFromCode, utcDateKey } from './engine/seed';
 import { PwaInstall } from './ui/pwa';
 import { landmarkAt } from './engine/world';
 import { requestLandscapeLock, RotateGuard } from './ui/rotate';
@@ -42,6 +44,11 @@ window.addEventListener('keydown', () => synth.unlock());
 let state = createGame(1, override);
 let title = true, paused = false, dash = false, accumulator = 0, loading = true;
 let tally: RunTally = { kills: 0, won: false };
+/** A `?seed=` code from a shared link stays locked on the title screen until cleared. */
+let sharedCode = readSeedParam(location.search);
+let runCode = sharedCode ?? randomCode();
+/** The UTC date of the current Daily Challenge run, or null for a normal run. */
+let runDaily: string | null = null;
 loadAssets().then(assets => {
   canvas.setAssets(assets);
   canvas.prewarm(ctx => effects.prewarm(ctx));
@@ -51,6 +58,16 @@ loadAssets().then(assets => {
 /** Test-only frame-work samples (ms of main-thread JS per frame), enabled with ?testWaveDuration. */
 const frameWork: number[] | undefined = override !== undefined ? [] : undefined;
 if (frameWork) (window as Window & { __gridbreakFrameWork?: number[] }).__gridbreakFrameWork = frameWork;
+/** Test-only: end the current wave as a death or a Wave 10 victory, as the frame loop would. */
+if (override !== undefined) (window as Window & { __gridbreakEnd?: (kind: 'dead' | 'victory') => void }).__gridbreakEnd = kind => {
+  if (title || state.phase !== 'wave') return;
+  if (kind === 'victory') Object.assign(state, { wave: 10, bestBossWave: 10, won: true, phase: 'victory' });
+  else { state.player.hp = 0; state.phase = 'dead'; }
+  paused = false;
+  recordRun(save, state, tally, true, runDaily ?? undefined);
+  writeSave(save);
+  refresh();
+};
 let modalToken = 0;
 let last = performance.now();
 const keys = new Set<string>();
@@ -62,19 +79,25 @@ const rotateGuard = new RotateGuard(blocked => {
 // Transitions restart the clock so the first wave frame doesn't fast-forward through
 // ticks to make up for the time spent building or tearing down a menu.
 function clearInput() { keys.clear(); touch.reset(); dash = false; accumulator = 0; last = performance.now(); }
-/** A new run seed (and so a new map) for every Play or Restart; tests pass fixed seeds to createGame. */
-function freshSeed(): number {
-  const cell = new Uint32Array(1);
-  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(cell);
-  else cell[0] = Math.random() * 0x100000000;
-  return cell[0];
+/** A new seed code (and so a new map) for every random run; tests pass fixed seeds to createGame. */
+function randomCode(): string {
+  const cells = new Uint32Array(8);
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(cells);
+  else for (let i = 0; i < cells.length; i++) cells[i] = Math.random() * 0x100000000;
+  let i = 0;
+  return randomSeedCode(() => cells[i++ % cells.length] / 0x100000000);
 }
+const today = () => utcDateKey(Date.now());
 function running() { return !title && !paused && !rotateGuard.blocked && state.phase === 'wave'; }
-function restart() {
+/** Play / Restart: the shared seed while one is locked, otherwise a fresh random map. */
+function restart() { startRun(sharedCode ?? randomCode(), null); }
+function startRun(code: string, daily: string | null) {
   requestLandscapeLock();
   // Bank an abandoned run's kills before replacing it.
-  if (!title) { recordRun(save, state, tally, false); writeSave(save); }
-  state = createGame(freshSeed(), override, { weapon: save.weapon, difficulty: save.difficulty });
+  if (!title) { recordRun(save, state, tally, false, runDaily ?? undefined); writeSave(save); }
+  runCode = code;
+  runDaily = daily;
+  state = createGame(seedFromCode(code), override, { weapon: save.weapon, difficulty: save.difficulty });
   if (fullLoadout) {
     state.player.maxWeaponSlots = fullLoadoutSlots;
     const pool = (['pulse', 'scatter', 'arc', 'rail', 'cryo', 'coil', 'pulse', 'scatter'] as const);
@@ -133,11 +156,19 @@ function refresh() {
   }
   if (!title && !paused && state.phase === 'shop') { showShop(modal, state, refresh, () => synth.play('shop')); return; }
   const view = title ? 'title' : paused ? 'pause' : state.phase === 'victory' ? 'victory' : 'dead';
+  const todayKey = today();
   showMenu(modal, view, state, save, loading, {
     play: restart, resume: togglePause, restart, mute,
     shake: () => { save.shake = !save.shake; writeSave(save); refresh(); },
     endless: () => { continueEndless(state); refresh(); },
+    daily: () => { const date = today(); startRun(dailySeedCode(date), date); },
+    clearSeed: () => { sharedCode = null; replaceSeedParam(null); refresh(); },
+    playAgain: () => startRun(randomCode(), null),
+    replay: () => startRun(runCode, runDaily),
     loadout: choice => { Object.assign(save, choice); writeSave(save); },
+  }, {
+    code: runCode, daily: runDaily, shared: sharedCode, today: todayKey, todayCode: dailySeedCode(todayKey),
+    link: () => seedLink(runCode),
   }, install.button);
 }
 const movement = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'];
@@ -188,7 +219,7 @@ function frame(now: number) {
       }
       if (effects.hitStop > 0) accumulator = 0;
       if (state.phase !== 'wave') {
-        recordRun(save, state, tally, true);
+        recordRun(save, state, tally, true, runDaily ?? undefined);
         writeSave(save);
         // Each wave starts on a clean floor.
         effects.clearDecals();
