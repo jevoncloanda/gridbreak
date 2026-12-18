@@ -14,7 +14,7 @@ const content: Record<View, { title: string; caption: string; eyebrow: string }>
   victory: { title: 'Victory', eyebrow: 'Campaign complete', caption: 'Apex Core defeated. Enter Endless to see how far you can go.' },
 };
 
-export function showMenu(root: HTMLElement, view: View, state: GameState, save: SaveData, actions: Actions): void {
+export function showMenu(root: HTMLElement, view: View, state: GameState, save: SaveData, loading: boolean, actions: Actions): void {
   const { title, caption, eyebrow } = content[view];
   const panel = document.createElement('section');
   panel.className = `panel menu-panel menu-${view}`;
@@ -54,7 +54,19 @@ export function showMenu(root: HTMLElement, view: View, state: GameState, save: 
     button.onclick = actions[key];
     footer.append(button);
   };
-  if (view === 'title') add('play', 'Play', { primary: true });
+  if (view === 'title') {
+    add('play', 'Play', { primary: true });
+    const play = footer.lastElementChild as HTMLButtonElement;
+    play.disabled = loading;
+    if (loading) {
+      play.setAttribute('aria-busy', 'true');
+      const status = document.createElement('p');
+      status.className = 'menu-loading';
+      status.setAttribute('role', 'status');
+      status.textContent = 'Loading arena art';
+      panel.append(status);
+    }
+  }
   if (view === 'pause') add('resume', 'Resume', { primary: true });
   if (view === 'victory') add('endless', 'Continue Endless', { primary: true });
   if (view !== 'title') add('restart', 'Restart', { primary: view === 'dead' });

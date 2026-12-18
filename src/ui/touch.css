@@ -1,4 +1,4 @@
-#touch { position: fixed; inset: 0; pointer-events: none; }
+#touch { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
 .stick-zone { position: absolute; left: 0; bottom: 0; width: 57%; height: 57%; pointer-events: auto; touch-action: none; }
 .stick-base, .stick-knob { position: fixed; border: 1px solid #38bdf8; border-radius: 50%; pointer-events: none; }
 .stick-base { width: 96px; height: 96px; margin: -48px; background: #0b0f1788; }

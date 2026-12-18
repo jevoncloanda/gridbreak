@@ -8,6 +8,9 @@ const COLORS: Record<WeaponId, string> = {
 const WHITE = '#fff';
 const GOLD = '#ffda77';
 const TAU = Math.PI * 2;
+const RECOIL_TIME = 0.11;
+/** Engine enemy ids start at 1, so a negative id is free for the player's hurt flash. */
+export const PLAYER_FLASH_ID = -1;
 
 interface Timed { life: number; duration: number }
 interface Particle extends Timed, Vec { vx: number; vy: number; size: number; color: string }
@@ -50,6 +53,10 @@ export class Effects {
   readonly offset: Vec = { x: 0, y: 0 };
   // Seconds; the main loop owns the countdown. update() only ages visuals.
   hitStop = 0;
+  /** 0..1 weapon kick, set on each player shot and decaying over RECOIL_TIME. */
+  recoil = 0;
+  /** Weapon that fired most recently, for the muzzle-flash colour. */
+  recoilWeapon: WeaponId = 'pulse';
 
   private readonly flashing = new Set<number>();
   private readonly flashTimes = new Map<number, number>();
@@ -96,9 +103,15 @@ export class Effects {
           this.burst(event.x, event.y, COLORS.pulse, 12, 80, -event.heading.x * 145, -event.heading.y * 145);
           break;
         case 'hurt':
-          if (event.damage >= 1) this.impact(shake, 6, 0.15, 0.025);
+          if (event.damage >= 1) {
+            this.impact(shake, 6, 0.15, 0.025);
+            this.flashing.add(PLAYER_FLASH_ID);
+            this.flashTimes.set(PLAYER_FLASH_ID, 0.12);
+          }
           break;
         case 'fire':
+          this.recoil = 1;
+          this.recoilWeapon = event.weapon;
           if (event.weapon === 'coil') {
             this.addTrace('coil', event.x, event.y, event.x, event.y, 0.25);
             this.burst(event.x, event.y, COLORS.coil, 14, 175);
@@ -121,6 +134,7 @@ export class Effects {
     this.particles.update(dt);
     this.numbers.update(dt);
     this.traces.update(dt);
+    this.recoil = Math.max(0, this.recoil - dt / RECOIL_TIME);
     for (let i = 0; i < this.particles.count; i++) {
       const p = this.particles.entries[i];
       p.x += p.vx * dt;
@@ -178,6 +192,7 @@ export class Effects {
     this.flashTimes.clear();
     this.clearShake();
     this.hitStop = 0;
+    this.recoil = 0;
   }
 
   private clearShake(): void {

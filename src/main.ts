@@ -4,6 +4,7 @@ import { continueEndless, createGame, FIXED_DT, step } from './engine/sim';
 import { Synth } from './audio/synth';
 import { Effects } from './render/effects';
 import { ArenaCanvas } from './render/canvas';
+import { loadAssets } from './render/assets';
 import { loadSave, writeSave } from './storage/save';
 import { Hud } from './ui/hud';
 import { showMenu } from './ui/menus';
@@ -22,7 +23,12 @@ synth.setMuted(save.muted);
 window.addEventListener('pointerdown', () => synth.unlock());
 window.addEventListener('keydown', () => synth.unlock());
 let state = createGame(1, override);
-let title = true, paused = false, dash = false, accumulator = 0;
+let title = true, paused = false, dash = false, accumulator = 0, loading = true;
+loadAssets().then(assets => {
+  canvas.setAssets(assets);
+  loading = false;
+  if (title) refresh();
+});
 let last = performance.now();
 const keys = new Set<string>();
 const touch = new TouchControls(document.querySelector<HTMLElement>('#touch')!, () => { dash = true; });
@@ -54,7 +60,7 @@ function refresh() {
   if (active) { modal.replaceChildren(); return; }
   if (!title && !paused && state.phase === 'shop') { showShop(modal, state, refresh, () => synth.play('shop')); return; }
   const view = title ? 'title' : paused ? 'pause' : state.phase === 'victory' ? 'victory' : 'dead';
-  showMenu(modal, view, state, save, {
+  showMenu(modal, view, state, save, loading, {
     play: restart, resume: togglePause, restart, mute,
     shake: () => { save.shake = !save.shake; writeSave(save); refresh(); },
     endless: () => { continueEndless(state); refresh(); },
@@ -108,7 +114,10 @@ function frame(now: number) {
     hud.update(state, save.muted);
   }
   if (!paused) effects.update(elapsed);
-  canvas.draw(state, paused ? 0 : elapsed, save.shake ? effects.offset : undefined, effects.flash, ctx => effects.draw(ctx));
+  canvas.draw(state, paused ? 0 : elapsed, {
+    offset: save.shake ? effects.offset : undefined, flash: effects.flash,
+    recoil: effects.recoil, recoilWeapon: effects.recoilWeapon,
+  }, ctx => effects.draw(ctx));
   requestAnimationFrame(frame);
 }
 refresh();
