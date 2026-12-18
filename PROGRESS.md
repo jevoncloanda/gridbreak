@@ -281,4 +281,42 @@ Verification: typecheck, 18 Vitest tests, the production build, and both Playwri
   - `npx playwright test --reporter=list`: unverified in sandbox (Chromium binary not installed in cloud VM — verify on Cloudflare preview URL).
 - **dist/:** 39 files, 209,730 bytes (204.8 KiB), with a 126.96 kB JS bundle and a 24.78 kB CSS bundle.
 
+- Phase 13: Salvage shadow bug fix, found-only tiered Special Relics & 8-slot Tactical Sling expansion, unique 5-wave boss roster (Waves 10–30) with Endless Tactical Modifiers (35+/60+), and `sim.test.ts` cloud VM timeout fix.
+
+## Phase 13
+
+- **Salvage shadow bug root cause & fix** (`src/render/effects.ts`):
+  - **Root cause:** When any enemy died, `sim.ts` spawned a Salvage gem at `(e.x, e.y)` while `Effects.consume` (`case 'kill'`) stamped a persistent dark oval `'scuff'` decal (`ellipse(e.x, e.y, 19.6, 11.2)` in `#3a3428` at `0.18` alpha) into the floor decal buffer at the exact same coordinate. Collecting or vacuuming the Salvage gem removed the live entity and its live contact shadow (`drawGem`), leaving the persistent `'scuff'` oval sitting on the ground like a lingering shadow until wave clear.
+  - **Fix:** Removed `'scuff'` decal stamping on regular enemy `kill` events (retaining scorch decals only for boss kills, barrel explosions, and dash scuffs). All Salvage and pickup shadows render strictly from live entity positions.
+- **Found-only tiered Special Relics & 8 weapon slots** (`src/engine/data/relics.ts`, `src/engine/world.ts`, `src/engine/sim.ts`, `src/engine/shop.ts`, `src/engine/combat.ts`, `src/render/sprites.ts`, `src/render/minimap.ts`, `src/ui/shop-ui.ts`, `src/ui/menus.ts`):
+  - Strictly found inside reachable landmark rooms (starting Wave 2+, capped within `MAX_WAVE_PICKUPS = 6`) or dropped by Wave 10+ bosses — never sold in Armory shop offers.
+  - Tiers 1–4 (`T1` `#cbd5e1`, `T2` `#38bdf8`, `T3` `#c084fc`, `T4` `#facc15`); duplicates upgrade tier up to T4 (maxed duplicates grant instant bonus HP + Salvage).
+
+| Relic | ID | Effect (T1 → T4) | Landmark Bias |
+|---|---|---|---|
+| Tactical Sling | `sling` | `+1` max weapon slot (`6 → 8` max; spawns only while `< 8/8`) | All / Boss priority |
+| Kevlar Rig | `kevlar_rig` | Max HP `+8..+32`, Armor `+2..+9`, wave-start shield `10..40` | Clinic / Precinct |
+| Reflex Chip | `reflex_chip` | Crit `+3%..+13%`, Haste `+5%..+22%`, Dash CD `-8%..-26%` | Precinct |
+| Salvage Scanner | `salvage_scanner` | Gem magnet `+35..+140`, rare-drop bonus `+6%..+25%` | Warehouse / House |
+| AP Ammo Box | `ap_ammo` | Elite/Boss dmg `+12%..+48%`, projectile pierce `+0..+2` | Warehouse |
+| Auto-Injector | `auto_injector` | Wave-clear HP restore `+10%..+30%` max HP | Clinic |
+
+  - Soldier weapon rig (`WEAPON_MOUNTS` in `src/render/sprites.ts` & 8-slot buffers in `src/render/effects.ts`) mounts slots 7–8 cleanly without overlapping slots 1–6; Armory switches to a 4-column × 2-row weapon chip grid (`is-expanded`) when `> 6` weapons are equipped so `8/8` still fits `844×390` and `1280×720` with zero vertical scrolling. Pause menu displays Found Relics + Live Stats; radar minimap draws tier-colored diamond markers.
+- **Unique boss roster & Endless modifiers** (`src/engine/data/bosses.ts`, `src/engine/sim.ts`, `src/render/sprites.ts`, `src/ui/hud.ts`):
+
+| Wave | Boss | Behavior & Visuals |
+|---|---|---|
+| 10 | `Juggernaut` | Heavy armored gunner with suppressive fire |
+| 15 | `Breacher` | Armored charger with wide red lane telegraph, front shield arc & heavy slam |
+| 20 | `Mortar Chief` | Lobs delayed red ground impact rings (`1.25s` countdown) forcing movement |
+| 25 | `Packmaster` | Pulses visible violet rally aura (`+25%` ally speed) & summons flank squad |
+| 30 | `Twin Enforcers` | Coordinated dual-boss pair (flanker + gunner) with combined upper-band Boss bar |
+| 35–55 | Endless Cycle (`★`) | Cycles all 5 archetypes with 1 Tactical Modifier (`Armored`, `Hasted`, `Incendiary`, `Reinforced`) |
+| 60+ | Endless Cycle (`★★`) | Cycles all 5 archetypes with 2 stacked Tactical Modifiers |
+
+  - Defeating any Wave 10+ boss drops a guaranteed **Tier 3–4 Special Relic** (prioritizing `Tactical Sling` while `< 8/8`).
+- **Verification:** `npx tsc --noEmit` PASS, **73/73 Vitest tests across 12 files PASS** (including new `bosses.test.ts`; 50-run balance: **average wave 9.70, Wave 10 wins 30/50, past Wave 3 50/50**; late-shop excess-Scrap: **Standard 1/185 (0.5%)**, **Hardcore 2/132 (1.5%)**), `npm run build` PASS. Playwright tests updated in `e2e/smoke.spec.ts` (unverified in cloud sandbox due to missing Chromium binary; verify on Cloudflare preview URL). `wrangler.jsonc` and `public/assets/pack/` untouched.
+- **dist/:** 39 files, 222,328 bytes (217.1 KiB), with a 138.50 kB JS bundle and a 25.85 kB CSS bundle.
+
+
 

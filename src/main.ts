@@ -21,7 +21,9 @@ const params = new URLSearchParams(location.search);
 const requestedDuration = Number(params.get('testWaveDuration'));
 const override = Number.isFinite(requestedDuration) && requestedDuration > 0 ? requestedDuration : undefined;
 /** Test-only hooks (gated on ?testWaveDuration): full loadout, boss bar, and pending level-up. */
-const fullLoadout = override !== undefined && params.get('testFullLoadout') === '1';
+const fullLoadoutParam = override !== undefined ? params.get('testFullLoadout') : null;
+const fullLoadout = fullLoadoutParam === '1' || fullLoadoutParam === '8';
+const fullLoadoutSlots = fullLoadoutParam === '8' ? 8 : WEAPON_LIMIT;
 const testBoss = override !== undefined && params.get('testBoss') === '1';
 const testLevelUp = override !== undefined && params.get('testLevelUp') === '1';
 const save = loadSave();
@@ -67,8 +69,15 @@ function restart() {
   if (!title) { recordRun(save, state, tally, false); writeSave(save); }
   state = createGame(freshSeed(), override, { weapon: save.weapon, difficulty: save.difficulty });
   if (fullLoadout) {
-    const extras = (['pulse', 'scatter', 'arc', 'rail', 'cryo', 'coil'] as const).filter(kind => kind !== save.weapon);
-    for (const kind of extras.slice(0, WEAPON_LIMIT - 1)) state.player.weapons.push({ kind, tier: 1, cooldown: 0 });
+    state.player.maxWeaponSlots = fullLoadoutSlots;
+    const pool = (['pulse', 'scatter', 'arc', 'rail', 'cryo', 'coil', 'pulse', 'scatter'] as const);
+    while (state.player.weapons.length < fullLoadoutSlots) {
+      const kind = pool[state.player.weapons.length % pool.length];
+      state.player.weapons.push({ kind, tier: 1, cooldown: 0 });
+    }
+    if (fullLoadoutSlots === 8) {
+      state.player.relics = { sling: 2, kevlar_rig: 3, reflex_chip: 2 };
+    }
   }
   if (testBoss) {
     state.enemies.push({

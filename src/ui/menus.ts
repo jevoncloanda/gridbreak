@@ -1,5 +1,6 @@
 import { DIFFICULTIES, STARTING_WEAPONS, type StartingWeapon } from '../engine/data/difficulty';
-import type { Difficulty, GameState } from '../engine/types';
+import { RELIC_TIER_COLOR, RELICS } from '../engine/data/relics';
+import type { Difficulty, GameState, RelicId, Tier } from '../engine/types';
 import { WEAPON_COLOR } from '../render/sprites';
 import { runScore, type SaveData } from '../storage/save';
 import { gunArt } from './gun-art';
@@ -107,6 +108,26 @@ export function showMenu(root: HTMLElement, view: View, state: GameState, save: 
   }
   if (view === 'title') summary.classList.add('lifetime');
   panel.append(summary);
+  if (view === 'pause') {
+    const p = state.player;
+    const intel = el('div', 'pause-intel');
+    const stats = el('p', 'pause-stats',
+      `HP ${Math.ceil(p.hp)}/${p.stats.maxHp} · Armor ${Math.round(p.stats.armor)} · Speed ${Math.round(p.stats.speed)} · Crit ${Math.round(p.stats.crit * 100)}% · Slots ${p.weapons.length}/${p.maxWeaponSlots}`);
+    intel.append(stats);
+    const owned = Object.entries(p.relics) as [RelicId, Tier][];
+    const badges = el('div', 'relic-badges');
+    if (owned.length) {
+      for (const [id, tier] of owned) {
+        const chip = el('span', 'relic-chip', id === 'sling' ? `Tactical Sling (${p.maxWeaponSlots}/8)` : `${RELICS[id].name} T${tier}`);
+        chip.style.setProperty('--relic-tier', RELIC_TIER_COLOR[tier]);
+        badges.append(chip);
+      }
+    } else {
+      badges.append(el('span', 'muted', 'No Special Relics found yet — breach landmark rooms or defeat Wave 10+ bosses.'));
+    }
+    intel.append(badges);
+    panel.append(intel);
+  }
   if (view === 'title' || view === 'pause') {
     panel.append(el('p', 'muted', 'Move: WASD / arrows. Dash: Space / Shift. Pause: Esc / P. On touch, drag on the left to move.'));
   }

@@ -9,7 +9,7 @@ import { CHARACTER_DIAMETER, WEAPON_POSE, type Assets } from './assets';
 import { PLAYER_FLASH_ID } from './effects';
 import { LruCache } from './lru';
 import {
-  drawBarrel, drawEnemyBase, drawEnemyVector, drawGem, drawPickup, drawPlayerBase, drawPlayerGear, drawPlayerLoadout,
+  drawBarrel, drawEnemyBase, drawEnemyVector, drawGem, drawHazard, drawPickup, drawPlayerBase, drawPlayerGear, drawPlayerLoadout,
   drawPlayerVector, drawProjectile, drawShadow, drawSprite, drawWarning, type Pose,
 } from './sprites';
 import { canopyOf, drawCanopy, PALETTE, paintWorld, type Canopy } from './world-art';
@@ -312,6 +312,7 @@ export class ArenaCanvas {
       drawWarning(ctx, enemy, time);
       if (enemy.spawnTime <= 0) live.push(enemy);
     }
+    for (const hazard of state.hazards) drawHazard(ctx, hazard, time);
     for (const enemy of live) drawEnemyBase(ctx, enemy, time);
     drawPlayerBase(ctx, player, time);
     for (const enemy of live) drawShadow(ctx, enemy.x, enemy.y, enemy.radius);

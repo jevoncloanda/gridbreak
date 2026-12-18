@@ -561,6 +561,35 @@ button > .button-label + .cost { margin-inline-start: .3rem; }
   white-space: nowrap;
 }
 .loadout-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .38rem; }
+.loadout-list.is-expanded { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .28rem; }
+.loadout-list.is-expanded .loadout-row { grid-template-columns: 2.2rem minmax(0, 1fr) auto; gap: .24rem; padding: .2rem .28rem; }
+.loadout-list.is-expanded .loadout-gun { height: 1.25rem; }
+.loadout-list.is-expanded .loadout-name { font-size: .7rem; }
+.loadout-list.is-expanded .loadout-actions button { min-height: 24px; padding: .1rem .28rem; font-size: .66rem; }
+.relic-badges { display: flex; flex-wrap: wrap; align-items: center; gap: .28rem; }
+.relic-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: .1rem .42rem;
+  border: 1px solid color-mix(in srgb, var(--relic-tier, #cbd5e1) 70%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--relic-tier, #cbd5e1) 14%, #121822);
+  color: var(--relic-tier, #cbd5e1);
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .04em;
+  white-space: nowrap;
+}
+.pause-intel {
+  display: grid;
+  gap: .4rem;
+  margin-top: .75rem;
+  padding: .55rem .7rem;
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  background: rgba(16, 20, 26, .65);
+}
+.pause-stats { font-size: .78rem; color: var(--ink); font-variant-numeric: tabular-nums; }
 .loadout-row {
   display: grid;
   grid-template-columns: 3.1rem minmax(0, 1fr) auto;

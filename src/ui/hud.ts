@@ -1,4 +1,5 @@
-import { CAMPAIGN_WAVES, waveDefinition } from '../engine/data/waves';
+import { isBossWave } from '../engine/data/bosses';
+import { waveDefinition } from '../engine/data/waves';
 import { DASH_COOLDOWN, enemyMaxHp } from '../engine/sim';
 import type { GameState } from '../engine/types';
 import { landmarkAt } from '../engine/world';
@@ -25,6 +26,7 @@ export class Hud {
   private readonly zone: HTMLElement;
   private readonly muteButton: HTMLButtonElement;
   private readonly bossRoot: HTMLElement;
+  private readonly bossTitle: HTMLElement;
   private readonly hullRow: HTMLElement;
   private readonly dashRow: HTMLElement;
   private readonly boss: Meter;
@@ -71,13 +73,14 @@ export class Hud {
     this.bossRoot.className = 'hud-boss';
     root.append(this.bossRoot);
     [this.boss] = this.meter(this.bossRoot, 'Juggernaut', 'boss');
+    this.bossTitle = this.bossRoot.querySelector<HTMLElement>('.meter-name')!;
     get('right').append(this.minimap.element);
   }
 
   update(state: GameState, muted: boolean): void {
     const { player, wave } = state;
     const duration = state.waveDurationOverride ?? waveDefinition(wave).duration;
-    const overtime = wave === CAMPAIGN_WAVES && state.time >= duration && !state.bossDefeated;
+    const overtime = isBossWave(wave) && state.time >= duration && !state.bossDefeated;
     const remaining = Math.max(0, Math.ceil(duration + (overtime ? 25 : 0) - state.time));
     text(this.wave, `Wave ${wave}`);
     text(this.time, `${overtime ? 'Overtime ' : ''}${remaining}s`);
@@ -96,13 +99,21 @@ export class Hud {
     this.lastZone = label;
     this.zone.hidden = !label || state.time > this.zoneUntil;
 
-    const apex = state.enemies.find(enemy => enemy.kind === 'apex');
-    this.bossRoot.hidden = !apex;
-    if (apex) {
-      const max = enemyMaxHp(state, 'apex');
-      this.boss(apex.hp, max, `${Math.ceil(apex.hp)} / ${Math.ceil(max)}`);
+    const bosses = state.enemies.filter(enemy => enemy.kind === 'apex' && enemy.hp > 0);
+    this.bossRoot.hidden = bosses.length === 0;
+    if (bosses.length > 0) {
+      let cur = 0, max = 0;
+      for (const b of bosses) {
+        cur += Math.max(0, b.hp);
+        max += b.maxHp ?? enemyMaxHp(state, 'apex');
+      }
+      const primary = bosses[0];
+      const crown = primary.bossCrown === 2 ? '★★ ' : primary.bossCrown === 1 ? '★ ' : '';
+      text(this.bossTitle, `${crown}${primary.bossName ?? 'Juggernaut'}`);
+      this.boss(cur, max, `${Math.ceil(cur)} / ${Math.ceil(max)}`);
     }
-    this.hp(player.hp, player.stats.maxHp, `${Math.max(0, Math.ceil(player.hp))} / ${player.stats.maxHp}`);
+    const shieldText = player.shield >= 1 ? ` +${Math.ceil(player.shield)}` : '';
+    this.hp(player.hp, player.stats.maxHp, `${Math.max(0, Math.ceil(player.hp))} / ${player.stats.maxHp}${shieldText}`);
     flag(this.hullRow, 'is-low', player.hp <= player.stats.maxHp * 0.3);
     const xpMax = 8 + 5 * player.level;
     this.xp(player.xp, xpMax, `Lv ${player.level} - ${player.xp}/${xpMax}`);

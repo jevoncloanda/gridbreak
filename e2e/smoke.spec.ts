@@ -369,3 +369,21 @@ test('portrait mobile shows rotate-to-landscape guard with working dismiss toggl
   await expect(guard).toBeHidden();
   await expect(page.getByRole('dialog', { name: 'GRIDBREAK' })).toBeVisible();
 });
+
+test('expanded 8/8 weapon slots and relic badges fit Armory without vertical scroll', async ({ page, isMobile }) => {
+  await page.goto('/?testWaveDuration=3&testFullLoadout=8');
+  const title = page.getByRole('dialog', { name: 'GRIDBREAK' });
+  await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
+  const play = title.getByRole('button', { name: 'Play' });
+  if (isMobile) await play.tap(); else await play.click();
+  const shop = page.getByRole('dialog', { name: 'Armory' });
+  await expect(shop).toBeVisible({ timeout: 10_000 });
+  while (await shop.locator('.upgrade-grid').count() > 0) {
+    const choose = shop.getByRole('button', { name: /: Choose$/ }).first();
+    if (isMobile) await choose.tap(); else await choose.click();
+  }
+  await expect(shop.getByRole('heading', { name: 'Weapons (8/8)' })).toBeVisible();
+  await expect(shop.locator('.loadout-row')).toHaveCount(8);
+  await expect(shop.locator('.relic-chip').first()).toBeVisible();
+  await expectZeroVerticalScroll(page);
+});

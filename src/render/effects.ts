@@ -62,10 +62,10 @@ export class Effects {
   recoil = 0;
   /** Weapon that fired most recently, for the muzzle-flash colour. */
   recoilWeapon: WeaponId = 'pulse';
-  /** Per-slot recoil (0..1) and last fired aim angle for multi-weapon rig rendering (6 slots, zero allocations). */
-  readonly slotRecoil = new Float32Array(6);
-  readonly slotAngle = new Float32Array(6);
-  readonly slotHasAim = new Uint8Array(6);
+  /** Per-slot recoil (0..1) and last fired aim angle for multi-weapon rig rendering (up to 8 slots, zero allocations). */
+  readonly slotRecoil = new Float32Array(8);
+  readonly slotAngle = new Float32Array(8);
+  readonly slotHasAim = new Uint8Array(8);
 
   private readonly flashing = new Set<number>();
   private readonly flashTimes = new Map<number, number>();
@@ -110,7 +110,9 @@ export class Effects {
         case 'kill': {
           const apex = event.kind === 'apex';
           this.burst(event.x, event.y, apex ? GOLD : '#8f3a30', apex ? 34 : 11, apex ? 240 : 125);
-          this.decal('scuff', event.x, event.y, apex ? 30 : 14);
+          // Do not stamp a dark oval scuff under regular enemy kills; dropped Salvage spawns at the
+          // same coordinate and a persistent decal looks like a lingering shadow after collection.
+          if (apex) this.decal('scuff', event.x, event.y, 30);
           this.impact(shake, apex ? 10 : 2, apex ? 0.25 : 0.065, apex ? 0.085 : 0.015);
           break;
         }
@@ -129,7 +131,7 @@ export class Effects {
           this.recoil = 1;
           this.recoilWeapon = event.weapon;
           const slot = event.slot ?? 0;
-          if (slot >= 0 && slot < 6) {
+          if (slot >= 0 && slot < 8) {
             this.slotRecoil[slot] = 1;
             if (event.angle !== undefined) {
               this.slotAngle[slot] = event.angle;
@@ -154,15 +156,19 @@ export class Effects {
           this.impact(shake, 5, 0.18, 0);
           break;
         case 'pickup': {
-          const label = this.numbers.take(0.9);
+          const label = this.numbers.take(event.kind === 'relic' ? 1.25 : 0.9);
           if (label) {
             label.x = event.x;
             label.y = event.y - 14;
             label.text = event.text;
             label.crit = true;
           }
-          const tint = event.kind === 'medkit' ? '#4ade80' : event.kind === 'overclock' ? '#38bdf8' : '#fbbf24';
-          this.burst(event.x, event.y, tint, 10, 95);
+          const tierColor = event.tier === 4 ? '#facc15' : event.tier === 3 ? '#c084fc' : event.tier === 2 ? '#38bdf8' : '#cbd5e1';
+          const tint = event.kind === 'relic' ? tierColor
+            : event.kind === 'medkit' ? '#4ade80'
+            : event.kind === 'overclock' ? '#38bdf8'
+            : '#fbbf24';
+          this.burst(event.x, event.y, tint, event.kind === 'relic' ? 16 : 10, event.kind === 'relic' ? 130 : 95);
           break;
         }
         case 'barrel_boom':
@@ -181,7 +187,7 @@ export class Effects {
     this.traces.update(dt);
     const decay = dt / RECOIL_TIME;
     this.recoil = Math.max(0, this.recoil - decay);
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 8; i++) {
       if (this.slotRecoil[i] > 0) this.slotRecoil[i] = Math.max(0, this.slotRecoil[i] - decay);
     }
     for (let i = 0; i < this.particles.count; i++) {
