@@ -1,0 +1,156 @@
+import { WEAPONS } from './data/weapons';
+import { SpatialHash } from './spatial';
+import type { Body, Enemy, GameState, Projectile } from './types';
+
+export const DODGE_CAP = 0.6;
+
+/** Apply one incoming hit and return the actual HP lost. */
+export function damagePlayer(state: GameState, damage: number, invulnerable = false): number {
+  const p = state.player;
+  if (invulnerable || damage <= 0 || p.hp <= 0) return 0;
+  const dodge = Math.max(0, Math.min(DODGE_CAP, p.stats.dodge));
+  if (dodge > 0 && state.rng.next() < dodge) return 0;
+  const loss = Math.min(p.hp, damage * 100 / (100 + Math.max(0, p.stats.armor)));
+  p.hp -= loss;
+  return loss;
+}
+
+// Only friendly weapon shots need knockback; hostile shots use the base type.
+interface CombatProjectile extends Projectile { knockback?: number }
+
+function active(e: Enemy): boolean { return e.hp > 0 && e.spawnTime <= 0; }
+
+function hit(e: Enemy, damage: number, slow: number, knockback: number, dx: number, dy: number): void {
+  e.hp -= damage;
+  e.slow = Math.max(slow, e.slow);
+  if (knockback) {
+    const length = Math.sqrt(dx * dx + dy * dy);
+    if (length) {
+      e.impulse.x += knockback * dx / length;
+      e.impulse.y += knockback * dy / length;
+    }
+  }
+}
+
+function nearest(grid: SpatialHash<Enemy>, from: Body, range: number, visited?: Enemy[]): Enemy | undefined {
+  let best: Enemy | undefined;
+  let limit = range * range;
+  for (const e of grid.query(from.x, from.y, range)) {
+    if (!active(e) || visited?.includes(e)) continue;
+    const d = (e.x - from.x) ** 2 + (e.y - from.y) ** 2;
+    if (d < limit || (d === limit && (!best || e.id < best.id))) {
+      limit = d;
+      best = e;
+    }
+  }
+  return best;
+}
+
+/** First time of impact along a segment, or Infinity for a miss. */
+function impact(p: Body, dx: number, dy: number, target: Body): number {
+  const x = p.x - target.x, y = p.y - target.y;
+  const c = x * x + y * y - (p.radius + target.radius) ** 2;
+  if (c <= 0) return 0;
+  const a = dx * dx + dy * dy, b = x * dx + y * dy;
+  if (!a || b >= 0) return Infinity;
+  const disc = b * b - a * c;
+  if (disc < 0) return Infinity;
+  const t = c / (-b + Math.sqrt(disc));
+  return t <= 1 ? t : Infinity;
+}
+
+const grid = new SpatialHash<Enemy>();
+
+/** Fire ready weapons and advance projectiles; movement and cleanup belong to sim. */
+export function tickCombat(state: GameState, dt: number, invulnerable: boolean): void {
+  if (state.phase !== 'wave' || !Number.isFinite(dt) || dt <= 0) return;
+  const p = state.player;
+  let indexed = false;
+  let hasTargets = false;
+  function indexTargets(): boolean {
+    if (!indexed) {
+      indexed = true;
+      for (const e of state.enemies) if (active(e)) {
+        grid.insert(e);
+        hasTargets = true;
+      }
+    }
+    return hasTargets;
+  }
+
+  for (const w of p.weapons) {
+    w.cooldown = Math.max(0, w.cooldown - dt);
+    if (w.cooldown > 1e-12 || p.hp <= 0 || !indexTargets()) continue;
+    const def = WEAPONS[w.kind][w.tier];
+    const target = nearest(grid, p, def.range);
+    if (!target) continue;
+    w.cooldown = def.cooldown / Math.max(0.01, p.stats.haste);
+    const crit = Math.max(0, Math.min(1, p.stats.crit));
+    const damage = def.damage * p.stats.damage * (crit > 0 && state.rng.next() < crit ? 2 : 1);
+    if (!def.speed) {
+      let from: Body = p;
+      let next: Enemy | undefined = target;
+      const visited: Enemy[] = [];
+      for (let i = 0; next && i <= def.chains; i++) {
+        hit(next, damage, def.slow, def.knockback, next.x - from.x, next.y - from.y);
+        visited.push(next);
+        from = next;
+        if (i < def.chains) next = nearest(grid, from, def.range, visited);
+      }
+      continue;
+    }
+    const dx = target.x - p.x, dy = target.y - p.y;
+    const aim = dx || dy ? Math.atan2(dy, dx) : Math.atan2(p.heading.y, p.heading.x);
+    for (let i = 0; i < def.shots; i++) {
+      const angle = aim + (i - (def.shots - 1) / 2) * def.spread;
+      const shot: CombatProjectile = {
+        x: p.x, y: p.y, radius: 3,
+        velocity: { x: Math.cos(angle) * def.speed, y: Math.sin(angle) * def.speed },
+        damage, life: def.range / def.speed, pierce: def.pierce,
+        slow: def.slow, hostile: false, hit: [], knockback: def.knockback,
+      };
+      state.projectiles.push(shot);
+    }
+  }
+
+  let kept = 0;
+  for (const shot of state.projectiles as CombatProjectile[]) {
+    if (shot.life <= 0) continue;
+    const travel = Math.min(dt, shot.life);
+    const dx = shot.velocity.x * travel, dy = shot.velocity.y * travel;
+    if (shot.hostile) {
+      if (impact(shot, dx, dy, p) !== Infinity) {
+        damagePlayer(state, shot.damage, invulnerable);
+        continue;
+      }
+    } else if (indexTargets()) {
+      const candidates = grid.query(shot.x + dx / 2, shot.y + dy / 2,
+        Math.sqrt(dx * dx + dy * dy) / 2 + shot.radius);
+      let spent = false;
+      for (;;) {
+        let first: Enemy | undefined;
+        let time = Infinity;
+        for (const e of candidates) {
+          if (!active(e) || shot.hit.includes(e.id)) continue;
+          const t = impact(shot, dx, dy, e);
+          if (t < time || (t === time && first && e.id < first.id)) {
+            time = t;
+            first = e;
+          }
+        }
+        if (!first) break;
+        hit(first, shot.damage, shot.slow, shot.knockback ?? 0, shot.velocity.x, shot.velocity.y);
+        shot.hit.push(first.id);
+        if (shot.pierce === 0) { spent = true; break; }
+        shot.pierce--;
+      }
+      if (spent) continue;
+    }
+    shot.x += dx;
+    shot.y += dy;
+    shot.life -= travel;
+    if (shot.life > 0) state.projectiles[kept++] = shot;
+  }
+  state.projectiles.length = kept;
+  if (hasTargets) grid.clear();
+}

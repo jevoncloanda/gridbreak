@@ -1,5 +1,9 @@
+import { tickCombat, damagePlayer } from "./combat";
+import { ENEMIES, CHARGE_TELEGRAPH, SPAWN_TELEGRAPH } from "./data/enemies";
+import { CAMPAIGN_WAVES, waveDefinition, type WaveDefinition } from "./data/waves";
+import { openShop } from "./shop";
+import type { EnemyId } from "./types";
 import { mulberry32 } from './rng';
-import { SpatialHash } from './spatial';
 import type { Body, Enemy, GameState, InputSnapshot, Vec } from './types';
 export const ARENA = { width: 1600, height: 1200 } as const;
 export const FIXED_DT = 1 / 60;
@@ -10,7 +14,7 @@ export function createGame(seed = 1): GameState {
     stats: { maxHp: 100, speed: 240, armor: 0, dodge: 0, crit: 0.05, damage: 1, haste: 1, regen: 0 },
     dashTime: 0, dashCooldown: 0, heading: { x: 1, y: 0 }, weapons: [{ kind: 'pulse', tier: 1, cooldown: 0 }], scrap: 0, xp: 0, level: 1 },
     enemies: [], projectiles: [], gems: [], shop: { slots: [], locked: false, rerolls: 0, picks: [], pendingLevels: 0 },
-    phase: 'wave', wave: 1, time: 0, spawnClock: 0, nextId: 1, won: false };
+    phase: 'wave', wave: 1, time: 0, spawnClock: 0, nextId: 1, won: false, bossDefeated: false };
 }
 export function clampBody(b: Body): void {
   b.x = Math.max(b.radius, Math.min(ARENA.width - b.radius, b.x));
@@ -20,11 +24,12 @@ export function direction(x: number, y: number): Vec {
   const n = Math.sqrt(x * x + y * y);
   return n ? { x: x / n, y: y / n } : { x: 0, y: 0 };
 }
-const grid = new SpatialHash<Enemy>();
 /** Advance one fixed tick in place. */
 export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): void {
   if (state.phase !== 'wave' || !Number.isFinite(dt) || dt <= 0) return;
   state.time += dt;
+  const wave = waveDefinition(state.wave);
+  spawnWave(state, wave, dt);
   const p = state.player;
   const length = Math.sqrt(input.move.x ** 2 + input.move.y ** 2);
   const move = length > 1 ? direction(input.move.x, input.move.y) : input.move;
@@ -34,18 +39,128 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
   p.x += p.heading.x * 830 * dash + move.x * p.stats.speed * (dt - dash);
   p.y += p.heading.y * 830 * dash + move.y * p.stats.speed * (dt - dash);
   clampBody(p);
-  grid.clear();
-  for (const e of state.enemies) if (e.spawnTime <= 0 && e.hp > 0) grid.insert(e);
-  for (const e of grid.query(p.x, p.y, p.radius)) {
-    const dx = p.x - e.x, dy = p.y - e.y, distance = Math.sqrt(dx * dx + dy * dy);
+  tickEnemies(state, dt);
+  for (const e of state.enemies) {
+    if (e.spawnTime > 0 || e.hp <= 0) continue;
+    const dx = p.x - e.x, dy = p.y - e.y;
+    if (dx * dx + dy * dy >= (p.radius + e.radius) ** 2) continue;
+    const distance = Math.sqrt(dx * dx + dy * dy);
     const overlap = p.radius + e.radius - distance;
     if (overlap <= 0) continue;
     p.x += (distance ? dx / distance : 1) * overlap;
     p.y += (distance ? dy / distance : 0) * overlap;
-    if (!dash) p.hp = Math.max(0, p.hp - e.damage * dt);
+    if (dash < dt) damagePlayer(state, e.damage * (dt - dash));
     clampBody(p);
   }
+  tickCombat(state, dt, dash >= dt);
+  collectDrops(state, dt);
   p.dashTime = Math.max(0, p.dashTime - dt - 1e-12);
   p.dashCooldown = Math.max(0, p.dashCooldown - dt - 1e-12);
   if (!p.hp) state.phase = 'dead';
+  else if (state.time >= wave.duration && (state.wave !== CAMPAIGN_WAVES || state.bossDefeated)) finishWave(state);
+  else if (state.wave === CAMPAIGN_WAVES && state.time >= wave.duration + 25) state.phase = "dead";
+}
+
+export const ENTITY_LIMITS = { enemies: 96, projectiles: 512, gems: 192 } as const;
+function spawn(state: GameState, kind: EnemyId, x: number, y: number, wave: WaveDefinition): void {
+  if (state.enemies.length >= ENTITY_LIMITS.enemies) return;
+  const def = ENEMIES[kind];
+  const e: Enemy = { id: state.nextId++, kind, x, y, radius: def.radius, hp: def.hp * wave.hpScale,
+    damage: def.damage * wave.damageScale, speed: def.speed, spawnTime: SPAWN_TELEGRAPH,
+    slow: 0, impulse: { x: 0, y: 0 }, chargeHeading: { x: 0, y: 0 }, actionTime: 1.4, chargeTime: 0, chargeTell: 0 };
+  clampBody(e); state.enemies.push(e);
+}
+function spawnWave(s: GameState, wave: WaveDefinition, dt: number): void {
+  if (s.wave === CAMPAIGN_WAVES && s.time === dt) spawn(s, 'apex', 800, 200, wave);
+  if (s.time >= wave.duration) return;
+  s.spawnClock -= dt;
+  if (s.spawnClock > 0) return;
+  s.spawnClock += wave.interval;
+  const angle = s.rng.next() * Math.PI * 2;
+  const range = 260 + s.rng.next() * 160;
+  spawn(s, wave.roster[Math.floor(s.rng.next() * wave.roster.length)],
+    s.player.x + Math.cos(angle) * range, s.player.y + Math.sin(angle) * range, wave);
+}
+function tickEnemies(s: GameState, dt: number): void {
+  const p = s.player;
+  for (const e of s.enemies) {
+    if (e.hp <= 0) continue;
+    if (e.spawnTime > 0) { e.spawnTime = Math.max(0, e.spawnTime - dt); continue; }
+    const dx = p.x - e.x, dy = p.y - e.y, dist = Math.sqrt(dx * dx + dy * dy);
+    let dir = dist ? { x: dx / dist, y: dy / dist } : { x: 0, y: 0 };
+    let speed = e.speed;
+    e.actionTime -= dt;
+    if (e.kind === 'charger') {
+      if (e.chargeTell > 0) {
+        e.chargeTell = Math.max(0, e.chargeTell - dt);
+        if (!e.chargeTell) e.chargeTime = 0.32;
+        speed = 0;
+      } else if (e.chargeTime > 0) {
+        e.chargeTime = Math.max(0, e.chargeTime - dt); dir = e.chargeHeading; speed *= 4.6;
+      } else if (e.actionTime <= 0 && dist < 430) {
+        e.chargeTell = CHARGE_TELEGRAPH; e.chargeHeading = dir; e.actionTime = 2.4; speed = 0;
+      }
+    }
+    if (e.kind === 'spitter' || e.kind === 'apex') {
+      if (e.kind === 'spitter' && dist < 285) speed *= dist < 175 ? -0.65 : 0;
+      if (dist < 560 && e.actionTime <= 0) {
+        e.actionTime = e.kind === 'apex' ? 0.85 : 1.7;
+        if (s.projectiles.length < ENTITY_LIMITS.projectiles) s.projectiles.push({ x: e.x, y: e.y, radius: 6,
+          velocity: { x: dir.x * 290, y: dir.y * 290 }, damage: e.damage * 0.65, life: 2,
+          pierce: 0, slow: 0, hostile: true, hit: [] });
+      }
+    }
+    if (e.slow > 0) { speed *= 0.55; e.slow = Math.max(0, e.slow - dt); }
+    e.x += (dir.x * speed + e.impulse.x) * dt; e.y += (dir.y * speed + e.impulse.y) * dt;
+    const decay = Math.max(0, 1 - 8 * dt);
+    e.impulse.x *= decay; e.impulse.y *= decay;
+    clampBody(e);
+  }
+}
+function reward(s: GameState, scrap: number, xp: number): void {
+  const p = s.player;
+  p.scrap += scrap; p.xp += xp;
+  while (p.xp >= 8 + p.level * 5) { p.xp -= 8 + p.level * 5; p.level++; s.shop.pendingLevels++; }
+}
+function collectDrops(s: GameState, dt: number): void {
+  const p = s.player;
+  if (p.hp > 0 && p.stats.regen > 0) p.hp = Math.min(p.stats.maxHp, p.hp + p.stats.regen * dt);
+  let alive = 0;
+  let splitters: Enemy[] | undefined;
+  const initial = s.enemies.length;
+  for (let i = 0; i < initial; i++) {
+    const e = s.enemies[i];
+    if (e.hp > 0) { s.enemies[alive++] = e; continue; }
+    const def = ENEMIES[e.kind];
+    if (s.gems.length < ENTITY_LIMITS.gems) s.gems.push({ x: e.x, y: e.y, radius: 5, scrap: def.scrap, xp: def.xp });
+    else reward(s, def.scrap, def.xp);
+    if (e.kind === 'apex') s.bossDefeated = true;
+    if (e.kind === "splitter") (splitters ??= []).push(e);
+  }
+  // Compact first so splitting can safely append children without overriding unprocessed enemies.
+  s.enemies.length = alive;
+  if (splitters) for (const e of splitters) for (const offset of [-15, 15]) spawn(s, 'swarmer', e.x + offset, e.y, waveDefinition(s.wave));
+  let kept = 0;
+  for (const g of s.gems) {
+    const dx = p.x - g.x, dy = p.y - g.y, d2 = dx * dx + dy * dy;
+    if (d2 <= (p.radius + g.radius) ** 2) reward(s, g.scrap, g.xp);
+    else {
+      if (d2 < 100 ** 2) { const f = Math.min(1, 400 * dt / Math.sqrt(d2)); g.x += dx * f; g.y += dy * f; }
+      s.gems[kept++] = g;
+    }
+  }
+  s.gems.length = kept;
+  if (s.projectiles.length > ENTITY_LIMITS.projectiles) s.projectiles.length = ENTITY_LIMITS.projectiles;
+}
+function finishWave(s: GameState): void {
+  for (const g of s.gems) reward(s, g.scrap, g.xp);
+  s.gems.length = s.enemies.length = s.projectiles.length = 0;
+  if (s.wave === CAMPAIGN_WAVES) { s.won = true; s.phase = 'victory'; }
+  else openShop(s);
+}
+/** Continue a completed campaign into Endless, via the normal between-wave shop. */
+export function continueEndless(s: GameState): boolean {
+  if (s.phase !== 'victory') return false;
+  openShop(s);
+  return true;
 }

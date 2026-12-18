@@ -10,8 +10,10 @@ export type EnemyId = 'swarmer' | 'brute' | 'spitter' | 'charger' | 'splitter' |
 export interface Enemy extends Body { id: number; kind: EnemyId; hp: number; damage: number; speed: number; spawnTime: number; slow: number; impulse: Vec; actionTime: number; chargeTell: number; chargeTime: number; chargeHeading: Vec }
 export interface Projectile extends Body { velocity: Vec; damage: number; life: number; pierce: number; slow: number; hostile: boolean; hit: number[] }
 export interface Gem extends Body { scrap: number; xp: number }
-export type Offer = { kind: 'weapon'; weapon: WeaponId; tier: Tier; price: number } | { kind: 'item'; item: string; price: number };
-export interface Shop { slots: (Offer | null)[]; locked: boolean; rerolls: number; picks: string[]; pendingLevels: number }
+export type Offer = { kind: 'weapon'; weapon: WeaponId; tier: Tier; price: number } | { kind: 'item'; item: ItemId; price: number };
+export interface Shop { slots: (Offer | null)[]; locked: boolean; rerolls: number; picks: ItemId[]; pendingLevels: number }
 export interface InputSnapshot { move: Vec; dash?: boolean }
 export type RunPhase = 'wave' | 'shop' | 'victory' | 'dead';
-export interface GameState { rng: Random; player: Player; enemies: Enemy[]; projectiles: Projectile[]; gems: Gem[]; shop: Shop; phase: RunPhase; wave: number; time: number; spawnClock: number; nextId: number; won: boolean }
+export interface GameState { rng: Random; player: Player; enemies: Enemy[]; projectiles: Projectile[]; gems: Gem[]; shop: Shop; phase: RunPhase; wave: number; time: number; spawnClock: number; nextId: number; won: boolean; bossDefeated: boolean }
+export type ItemId = 'plating' | 'thrusters' | 'shield' | 'phase' | 'scope' | 'amplifier' | 'capacitor' | 'repair' | 'overclock' | 'bulwark' | 'glassLens' | 'lightFrame';
+export interface ItemDefinition { name: string; price: number; stats: Partial<Stats> }

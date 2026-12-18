@@ -31,12 +31,12 @@ it('separates coincident bodies and applies contact damage', () => {
   expect(s.player.x).toBe(826); expect(s.player.hp).toBe(99);
 });
 it('grants dash i-frames and enforces cooldown', () => {
-  const s = createGame(); s.enemies.push(contact(814, 600));
+  const s = createGame(); s.player.weapons.length = 0; s.spawnClock = 3; s.enemies.push(contact(814, 600));
   step(s, { ...still, dash: true }); expect(s.player.hp).toBe(100);
   for (let i = 1; i < 11; i++) step(s, still);
   expect(s.player.dashTime).toBe(0);
-  s.enemies[0].x = s.player.x; step(s, { ...still, dash: true });
-  expect(s.player.hp).toBe(99); expect(s.player.dashTime).toBe(0);
+  s.enemies[0].x = s.player.x; const before = s.player.hp; step(s, { ...still, dash: true });
+  expect(s.player.hp).toBeCloseTo(before - 1); expect(s.player.dashTime).toBe(0);
   s.enemies.length = 0;
   for (let i = 12; i < 150; i++) step(s, still);
   expect(s.player.dashCooldown).toBe(0);
