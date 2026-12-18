@@ -3,6 +3,7 @@ import { DASH_COOLDOWN, enemyMaxHp } from '../engine/sim';
 import type { GameState } from '../engine/types';
 import { SCRAP_ICON } from '../render/assets';
 import { MUTED_ICON, PAUSE_ICON, SOUND_ICON } from './icons';
+import { Minimap } from './minimap';
 
 function text(node: HTMLElement, value: string): void {
   if (node.textContent !== value) node.textContent = value;
@@ -28,6 +29,7 @@ export class Hud {
   private readonly xp: Meter;
   private readonly dash: Meter;
   private muted: boolean | undefined;
+  private readonly minimap = new Minimap();
 
   constructor(root: HTMLElement, actions: { pause: () => void; mute: () => void }) {
     root.innerHTML = `
@@ -36,9 +38,11 @@ export class Hud {
         <p class="hud-scrap"><img src="${SCRAP_ICON}" alt="" width="18" height="18"><span data-hud="scrap"></span></p>
       </div>
       <div class="hud-clock" data-hud="clock"><span data-hud="wave"></span><span data-hud="time"></span></div>
-      <div class="hud-actions">
-        <button type="button" class="icon-button" data-hud="pause" aria-label="Pause">${PAUSE_ICON}</button>
-        <button type="button" class="icon-button" data-hud="mute" aria-label="Mute audio"></button>
+      <div class="hud-right" data-hud="right">
+        <div class="hud-actions">
+          <button type="button" class="icon-button" data-hud="pause" aria-label="Pause">${PAUSE_ICON}</button>
+          <button type="button" class="icon-button" data-hud="mute" aria-label="Mute audio"></button>
+        </div>
       </div>`;
     const get = <T extends HTMLElement = HTMLElement>(key: string) => root.querySelector<T>(`[data-hud="${key}"]`)!;
     this.wave = get('wave');
@@ -49,13 +53,14 @@ export class Hud {
     get<HTMLButtonElement>('pause').onclick = actions.pause;
     this.muteButton.onclick = actions.mute;
     const meters = get('meters');
-    [this.hp, this.hullRow] = this.meter(meters, 'Hull', 'hull');
+    [this.hp, this.hullRow] = this.meter(meters, 'Health', 'hull');
     [this.xp] = this.meter(meters, 'XP', 'xp');
     [this.dash, this.dashRow] = this.meter(meters, 'Dash', 'dash');
     this.bossRoot = document.createElement('div');
     this.bossRoot.className = 'hud-boss';
     root.append(this.bossRoot);
-    [this.boss] = this.meter(this.bossRoot, 'Apex Core', 'boss');
+    [this.boss] = this.meter(this.bossRoot, 'Juggernaut', 'boss');
+    get('right').append(this.minimap.element);
   }
 
   update(state: GameState, muted: boolean): void {
@@ -66,7 +71,7 @@ export class Hud {
     text(this.wave, `Wave ${wave}`);
     text(this.time, `${overtime ? 'Overtime ' : ''}${remaining}s`);
     flag(this.clock, 'is-urgent', overtime || remaining <= 5);
-    text(this.scrap, `${player.scrap} Scrap`);
+    text(this.scrap, `${player.scrap} Salvage`);
     const apex = state.enemies.find(enemy => enemy.kind === 'apex');
     this.bossRoot.hidden = !apex;
     if (apex) {
@@ -85,6 +90,12 @@ export class Hud {
       this.muteButton.setAttribute('aria-pressed', String(muted));
       this.muteButton.innerHTML = muted ? MUTED_ICON : SOUND_ICON;
     }
+  }
+
+  /** Redraws the minimap; cheap enough to call every frame (it skips alternate frames). */
+  updateMap(state: GameState): void {
+    if (!this.minimap.element.isConnected || this.minimap.element.closest('[hidden]')) return;
+    this.minimap.update(state);
   }
 
   private meter(parent: HTMLElement, name: string, kind: string): [Meter, HTMLElement] {

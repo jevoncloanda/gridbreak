@@ -17,7 +17,8 @@ export const ENEMY_STYLE: Record<EnemyId, { sides: number; color: string }> = {
   apex: { sides: 8, color: '#ff566e' },
 };
 export const WEAPON_COLOR: Record<WeaponId, string> = {
-  pulse: '#73eaff', scatter: '#ffb270', arc: '#c7a2ff', rail: '#ff90bf', cryo: '#a8ccff', coil: '#7df9be',
+  // Matte accent per firearm, used for UI trim and tier art.
+  pulse: '#d9a441', scatter: '#c8673a', arc: '#9aae6c', rail: '#86a9c6', cryo: '#6fb4c9', coil: '#c08a52',
 };
 
 /** Per-frame presentation state the canvas tracks for one body. */
@@ -254,7 +255,7 @@ export function drawMuzzle(ctx: Context, x: number, y: number, angle: number, we
   ctx.beginPath();
   ctx.moveTo(0, -4); ctx.lineTo(length, 0); ctx.lineTo(0, 4); ctx.lineTo(-2, 0);
   ctx.closePath();
-  ctx.fillStyle = WEAPON_COLOR[weapon];
+  ctx.fillStyle = weapon === 'cryo' ? '#bfe3ff' : '#ffc55a';
   ctx.fill();
   ctx.beginPath();
   ctx.ellipse(1.5, 0, length * 0.45, 2.2, 0, 0, TAU);
@@ -295,24 +296,20 @@ export function drawProjectile(ctx: Context, shot: Projectile): void {
   ctx.translate(shot.x, shot.y);
   ctx.rotate(Math.atan2(shot.velocity.y, shot.velocity.x));
   const r = shot.radius;
-  const color = shot.hostile ? '#ff4f72' : shot.slow > 0 ? '#a8ccff' : '#73eaff';
+  // Player rounds are warm tracers with a dark rim so they read on pale floors; enemy fire is red.
+  const color = shot.hostile ? '#e2553f' : shot.slow > 0 ? '#9fd0ff' : '#ffd36a';
   ctx.beginPath();
-  ctx.ellipse(-r, 0, shot.hostile ? r * 1.9 : r * 3.6, r * 1.7, 0, 0, TAU);
+  ctx.ellipse(-r * 1.6, 0, shot.hostile ? r * 1.8 : r * 3.8, r * 1.1, 0, 0, TAU);
   ctx.fillStyle = color;
-  ctx.globalAlpha = 0.35;
+  ctx.globalAlpha = 0.45;
   ctx.fill();
   ctx.globalAlpha = 1;
   ctx.beginPath();
   ctx.ellipse(0, 0, shot.hostile ? r : r * 2.1, r, 0, 0, TAU);
-  ctx.fillStyle = shot.hostile ? color : '#f2fdff';
+  ctx.fillStyle = shot.hostile ? color : '#fff6d8';
   ctx.fill();
-  if (shot.hostile) {
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = '#2a0710';
-    ctx.stroke();
-    ring(ctx, 0, 0, r * 0.4);
-    ctx.fillStyle = '#ffe3ea';
-    ctx.fill();
-  }
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = 'rgba(30, 24, 16, 0.75)';
+  ctx.stroke();
   ctx.restore();
 }

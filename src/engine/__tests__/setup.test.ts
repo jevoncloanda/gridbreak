@@ -59,8 +59,10 @@ describe('hardcore', () => {
     for (const kind of Object.keys(ENEMIES) as (keyof typeof ENEMIES)[]) {
       expect(enemyMaxHp(hardcore, kind)).toBeCloseTo(enemyMaxHp(standard, kind) * 1.35);
     }
-    for (let t = 0; t < 2 / FIXED_DT; t++) { step(standard, still); step(hardcore, still); }
-    expect(hardcore.enemies[0].hp / standard.enemies[0].hp).toBeCloseTo(1.35);
+    hardcore.player.weapons = [];
+    for (let t = 0; t < 2 / FIXED_DT; t++) step(hardcore, still);
+    expect(hardcore.enemies.length).toBeGreaterThan(0);
+    for (const e of hardcore.enemies) expect(e.hp).toBeCloseTo(enemyMaxHp(standard, e.kind) * 1.35);
   });
 
   it('spawns about 20% more often', () => {

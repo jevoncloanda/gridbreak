@@ -1,27 +1,53 @@
 import { createGame, direction, FIXED_DT, step, type RunSetup } from './sim';
 import { buyOffer, chooseUpgrade, leaveShop, overchargeCost, overchargeWeapon, repairHull } from './shop';
-import type { GameState, InputSnapshot } from './types';
+import { WORLD } from './data/world';
+import { blocked } from './world';
+import type { GameState, InputSnapshot, Vec } from './types';
+
+const PROBE = 46, FAR_PROBE = 140;
+/**
+ * Rotates a desired direction to the nearest of 16 headings that is clear, preferring
+ * headings that stay open further out so the bot doesn't flee into a corner.
+ */
+function steer(s: GameState, want: Vec): Vec {
+  const p = s.player;
+  if (!want.x && !want.y) return want;
+  const base = Math.atan2(want.y, want.x);
+  let fallback: Vec | undefined;
+  for (let k = 0; k < 16; k++) {
+    const a = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
+    const dx = Math.cos(a), dy = Math.sin(a);
+    if (blocked(p.x + dx * PROBE, p.y + dy * PROBE, p.radius + 2, true)) continue;
+    if (k <= 6 && !blocked(p.x + dx * FAR_PROBE, p.y + dy * FAR_PROBE, p.radius + 2, true)) return { x: dx, y: dy };
+    fallback ??= { x: dx, y: dy };
+  }
+  return fallback ?? want;
+}
+
 export function botInput(s: GameState): InputSnapshot {
   const p = s.player;
-  let nearest = 105 ** 2, dx = 0, dy = 0;
+  // Flee the sum of nearby threats, weighted toward the closest, instead of only the nearest.
+  let nearest = Infinity, dx = 0, dy = 0;
   for (const e of s.enemies) {
     if (e.spawnTime > 0) continue;
     const x = p.x - e.x, y = p.y - e.y, d2 = x * x + y * y;
-    if (d2 < nearest) { nearest = d2; dx = x; dy = y; }
+    nearest = Math.min(nearest, d2);
+    if (d2 > 150 ** 2) continue;
+    const w = 1 / Math.max(1, d2);
+    dx += x * w; dy += y * w;
   }
   let move = direction(dx, dy);
-  const boss = s.wave === 10 && !s.bossDefeated ? s.enemies.find(e => e.kind === 'apex') : undefined;
+  const boss = s.wave === 10 && !s.bossDefeated ? s.enemies.find(e => e.kind === 'apex' && e.spawnTime <= 0) : undefined;
   if (!dx && !dy && boss) {
+    // Close to firing range of the Juggernaut, then strafe around it.
     const x = boss.x - p.x, y = boss.y - p.y;
-    move = x * x + y * y > 195 ** 2 ? direction(x, y) : direction(-y, x);
+    move = x * x + y * y > 220 ** 2 ? direction(x, y) : direction(-y, x);
   } else if (!dx && !dy) {
-    move = direction(800 - p.x, 600 - p.y);
+    // Drift back toward the open street around the start point; the boss comes to us.
+    const x = WORLD.start.x - p.x, y = WORLD.start.y - p.y;
+    move = x * x + y * y > 60 ** 2 ? direction(x, y) : { x: 0, y: 0 };
   }
-  if (nearest < 105 ** 2) {
-    if (p.x < 100 && move.x < 0 || p.x > 1500 && move.x > 0) move.x *= -0.4;
-    if (p.y < 100 && move.y < 0 || p.y > 1100 && move.y > 0) move.y *= -0.4;
-  }
-  return { move, dash: nearest < 34 ** 2 };
+  return { move: steer(s, move), dash: nearest < 34 ** 2 };
 }
 export function botShop(s: GameState): void {
   while (s.shop.picks.length && chooseUpgrade(s, 0)) { /* resolve each earned level */ }

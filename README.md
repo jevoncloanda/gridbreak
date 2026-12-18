@@ -1,6 +1,6 @@
 # GRIDBREAK
 
-GRIDBREAK is a top-down arena survival game that runs in the browser on desktop and mobile. Survive ten waves, spend Scrap between waves to build your loadout, and defeat the Apex Core. After a win you can keep going in Endless mode.
+GRIDBREAK is a top-down tactical survival game that runs in the browser on desktop and mobile. Hold a fenced neighbourhood compound for ten waves, spend Salvage at the Armory between waves to build your loadout, and take down the Juggernaut. After a win you can keep going in Endless mode.
 
 The game runs entirely on your device. It has no server, account or tracking. It is written in TypeScript, draws with Canvas 2D, and makes its sound effects with the Web Audio API.
 
@@ -21,33 +21,31 @@ Open the address that `npm run dev` prints, usually <http://localhost:5173>, and
 
 ## How to play
 
-Your weapons fire automatically at the nearest enemy, so you only need to move, dash and choose upgrades. Each wave lasts a set time. Survive until the timer runs out to reach the Supply Depot. On Wave 10 you must also destroy the Apex Core before overtime runs out.
+Your weapons fire automatically at the nearest enemy you can see, so you only need to move, dash and choose upgrades. Each wave lasts a set time. Survive until the timer runs out to reach the Armory. On Wave 10 you must also take down the Juggernaut before overtime runs out.
 
 | Action | Keyboard | Touch |
 |---|---|---|
 | Move | WASD or arrow keys | Drag on the left side of the screen |
 | Dash (brief invulnerability) | Space or Shift | Dash button |
 | Pause | Esc or P | Pause button |
-| Supply Depot: pick a level-up upgrade | 1, 2 or 3 | Tap Choose |
-| Supply Depot: buy an offer | 1 to 4, once level-ups are picked | Tap Buy |
-| Supply Depot: reroll | R | Tap Reroll |
-| Supply Depot: start the next wave | Enter | Tap Start Wave |
+| Armory: pick a level-up upgrade | 1, 2 or 3 | Tap Choose |
+| Armory: buy an offer | 1 to 4, once level-ups are picked | Tap Buy |
+| Armory: reroll | R | Tap Reroll |
+| Armory: start the next wave | Enter | Tap Start Wave |
 
-**Before a run**, choose a starting weapon (Pulse Pistol, Scattergun, Arc Blade or Rail Lance) and a difficulty. Hardcore gives enemies 35% more HP and spawns 20% more of them, which also means about 20% more Scrap per wave.
+**Before a run**, choose a starting weapon (Glock 17, M870, MP5 or M24 DMR) and a difficulty. Hardcore gives enemies 35% more HP and spawns 20% more of them, which also means about 20% more Salvage per wave.
 
-**In the Supply Depot** you can:
+**In the Armory** you can:
 
-- Buy weapons and passive modules. Buying a weapon that matches one you have at the same tier merges them into the next tier, up to Tier 4.
-- Lock the current offers to keep them for the next shop.
-- Overcharge a weapon to raise it one tier.
-- Repair 35% of your hull.
+- Buy weapons and gear. Buying a weapon that matches one you have at the same tier merges them into the next tier, up to Tier 4.
+- Lock the current offers to keep them for the next visit.
+- Upgrade a weapon by one tier.
+- Heal 35% of your health with the field medic.
 - Sell a weapon for a fixed refund. Press Sell, then Confirm sell. Your last weapon can't be sold.
 
-Prices rise each wave. You can carry six weapons.
+Prices rise each wave. You can carry six weapons: the Glock 17, M870, MP5, M24 DMR, AK-47 and Riot Launcher, each in four tiers.
 
-**In the arena**, pillars and low blocks stop enemy shots. Your own shots pass over them.
-
-Your high score, best wave per difficulty, lifetime runs, victories, kills and settings are saved in your browser's local storage. Clearing site data resets them.
+**In the compound**, building walls stop movement and every bullet, and your weapons won't fire at an enemy behind a wall. Low cover (tables, counters, crates, hedges and parked cars) blocks movement and enemy fire, but your own shots pass over it. Enemies arrive from just outside your view and find their way through doorways. The minimap in the top-right corner shows the compound, you, and every enemy.
 
 ## Commands
 
@@ -86,9 +84,9 @@ Every URL in the build is relative, so `dist/` works from a domain root (`https:
 
 | Path | Contents |
 |---|---|
-| `src/engine/` | Game rules: simulation, combat, shop, enemies, waves and the balance bot. Pure TypeScript with no browser APIs, so it can be tested headlessly. |
-| `src/render/` | Canvas renderer, sprite loading and visual effects. |
-| `src/ui/` | HUD, menus, Supply Depot, gun art and touch controls. |
+| `src/engine/` | Game rules: simulation, combat, shop, enemies, waves, the compound map, navigation and the balance bot. Pure TypeScript with no browser APIs, so it can be tested headlessly. |
+| `src/render/` | Canvas renderer, procedural compound art baked into chunks, sprite loading and visual effects. |
+| `src/ui/` | HUD, minimap, menus, Armory, gun art and touch controls. |
 | `src/audio/` | Procedural sound effects. |
 | `src/storage/` | Save file and its migrations. |
 | `e2e/` | Playwright browser smoke tests. |
@@ -100,6 +98,6 @@ Every URL in the build is relative, so `dist/` works from a domain root (`https:
 
 The character and tile sprites come from the [Top-down Shooter](https://kenney.nl/assets/top-down-shooter) pack by [Kenney](https://www.kenney.nl), released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Only the files the game uses are included, in `public/assets/pack/`, together with the pack's `License.txt`.
 
-The gun art, item icons, app icon and sound effects were made for this project.
+The compound art (floors, walls, furniture, vehicles, trees), gun art, item icons, app icon and sound effects are drawn in code for this project.
 
 The source code does not have a licence yet. Until one is added, all rights are reserved by the author.

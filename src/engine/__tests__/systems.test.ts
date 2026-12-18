@@ -1,17 +1,19 @@
 import { expect, it, vi } from 'vitest';
 import { damagePlayer, tickCombat } from '../combat';
 import { WEAPONS } from '../data/weapons';
+import { WORLD } from '../data/world';
 import { createGame } from '../sim';
+const { x: X, y: Y } = WORLD.start;
 import type { Enemy, Projectile } from '../types';
 
 function enemy(id: number, offset: number): Enemy {
-  return { id, kind: 'swarmer', x: 800 + offset, y: 600, radius: 10, hp: 1000,
+  return { id, kind: 'swarmer', x: X + offset, y: Y, radius: 10, hp: 1000,
     damage: 0, speed: 0, spawnTime: 0, slow: 0, impulse: { x: 0, y: 0 },
     actionTime: 0, chargeTell: 0, chargeTime: 0, chargeHeading: { x: 0, y: 0 } };
 }
 
 function projectile(overrides: Partial<Projectile> = {}): Projectile {
-  return { x: 800, y: 600, radius: 2, velocity: { x: 1000, y: 0 }, damage: 20,
+  return { x: X, y: Y, radius: 2, velocity: { x: 1000, y: 0 }, damage: 20,
     life: 1, pierce: 0, slow: 0, hostile: false, hit: [], ...overrides };
 }
 
@@ -61,11 +63,11 @@ it('sweeps hostile shots against the player and consumes invulnerable impacts', 
   s.player.stats.armor = 100;
   s.enemies.push(enemy(1, -50));
   s.player.weapons = [];
-  s.projectiles.push(projectile({ hostile: true, x: 700 }));
+  s.projectiles.push(projectile({ hostile: true, x: X - 100 }));
   tickCombat(s, 0.2, true);
   expect(s.player.hp).toBe(100);
   expect(s.projectiles).toHaveLength(0);
-  s.projectiles.push(projectile({ hostile: true, x: 700 }));
+  s.projectiles.push(projectile({ hostile: true, x: X - 100 }));
   tickCombat(s, 0.2, false);
   expect(s.player.hp).toBe(90);
   expect(s.projectiles).toHaveLength(0);

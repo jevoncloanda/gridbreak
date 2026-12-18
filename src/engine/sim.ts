@@ -3,11 +3,13 @@ import { ENEMIES, CHARGE_TELEGRAPH, SPAWN_TELEGRAPH } from "./data/enemies";
 import { DIFFICULTIES, isDifficulty, isStartingWeapon, type StartingWeapon } from './data/difficulty';
 import { CAMPAIGN_WAVES, waveDefinition, waveScrapScale, type WaveDefinition } from "./data/waves";
 import { openShop } from "./shop";
-import { resolveObstacles } from './obstacles';
+import { WORLD } from './data/world';
+import { chaseDirection, lineBlocked, resolveWorld, spawnPoint } from './world';
 import type { Difficulty, EnemyId } from "./types";
 import { mulberry32 } from './rng';
 import type { Body, Enemy, GameState, InputSnapshot, Vec } from './types';
-export const ARENA = { width: 1600, height: 1200 } as const;
+/** Bounding box of the compound; the fence inside it is the real playable edge. */
+export const ARENA = { width: WORLD.width, height: WORLD.height } as const;
 export const FIXED_DT = 1 / 60;
 export const DASH_DURATION = 0.18;
 export const DASH_COOLDOWN = 2.5;
@@ -16,7 +18,7 @@ export interface RunSetup { weapon?: StartingWeapon; difficulty?: Difficulty }
 export function createGame(seed = 1, waveDurationOverride?: number, setup: RunSetup = {}): GameState {
   const weapon = isStartingWeapon(setup.weapon) ? setup.weapon : 'pulse';
   const difficulty = isDifficulty(setup.difficulty) ? setup.difficulty : 'standard';
-  return { rng: mulberry32(seed), player: { x: 800, y: 600, radius: 14, hp: 100,
+  return { rng: mulberry32(seed), player: { x: WORLD.start.x, y: WORLD.start.y, radius: 14, hp: 100,
     stats: { maxHp: 100, speed: 240, armor: 0, dodge: 0, crit: 0.05, damage: 1, haste: 1, regen: 0 },
     dashTime: 0, dashCooldown: 0, heading: { x: 1, y: 0 }, weapons: [{ kind: weapon, tier: 1, cooldown: 0 }], scrap: 0, xp: 0, level: 1 },
     enemies: [], projectiles: [], gems: [], shop: { slots: [], locked: false, rerolls: 0, repairs: 0, overcharges: 0, picks: [], pendingLevels: 0 },
@@ -31,9 +33,11 @@ export function enemyMaxHp(state: GameState, kind: EnemyId): number {
 export function killScrap(state: GameState, kind: EnemyId): number {
   return Math.max(1, Math.round(ENEMIES[kind].scrap * waveScrapScale(state.wave) * DIFFICULTIES[state.difficulty].scrapScale));
 }
+/** Keeps a body inside the bounding box, the fence, and out of walls and cover. */
 export function clampBody(b: Body): void {
   b.x = Math.max(b.radius, Math.min(ARENA.width - b.radius, b.x));
   b.y = Math.max(b.radius, Math.min(ARENA.height - b.radius, b.y));
+  resolveWorld(b);
 }
 export function direction(x: number, y: number): Vec {
   const n = Math.sqrt(x * x + y * y);
@@ -59,7 +63,6 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
   p.x += p.heading.x * 830 * dash + move.x * p.stats.speed * (dt - dash);
   p.y += p.heading.y * 830 * dash + move.y * p.stats.speed * (dt - dash);
   clampBody(p);
-  resolveObstacles(p);
   tickEnemies(state, dt);
   for (const e of state.enemies) {
     if (e.spawnTime > 0 || e.hp <= 0) continue;
@@ -72,7 +75,6 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
     p.y += (distance ? dy / distance : 0) * overlap;
     if (dash < dt) damagePlayer(state, e.damage * (dt - dash));
     clampBody(p);
-    resolveObstacles(p);
   }
   tickCombat(state, dt, dash >= dt);
   collectDrops(state, dt);
@@ -90,29 +92,38 @@ function spawn(state: GameState, kind: EnemyId, x: number, y: number, wave: Wave
   const e: Enemy = { id: state.nextId++, kind, x, y, radius: def.radius, hp: def.hp * wave.hpScale * DIFFICULTIES[state.difficulty].hpScale,
     damage: def.damage * wave.damageScale, speed: def.speed, spawnTime: SPAWN_TELEGRAPH,
     slow: 0, impulse: { x: 0, y: 0 }, chargeHeading: { x: 0, y: 0 }, actionTime: 1.4, chargeTime: 0, chargeTell: 0 };
-  clampBody(e); resolveObstacles(e); clampBody(e); state.enemies.push(e);
+  clampBody(e); state.enemies.push(e);
 }
+const spawnAt: Vec = { x: 0, y: 0 };
 function spawnWave(s: GameState, wave: WaveDefinition, dt: number): void {
   if (s.wave === CAMPAIGN_WAVES && s.time === dt) {
-    spawn(s, 'apex', 800, 200, wave);
+    spawnPoint(s, ENEMIES.apex.radius, spawnAt);
+    spawn(s, 'apex', spawnAt.x, spawnAt.y, wave);
     s.events?.push({ type: 'boss' });
   }
   if (s.time >= (s.waveDurationOverride ?? wave.duration)) return;
   s.spawnClock -= dt;
   if (s.spawnClock > 0) return;
   s.spawnClock += wave.interval / DIFFICULTIES[s.difficulty].spawnRate;
-  const angle = s.rng.next() * Math.PI * 2;
-  const range = 260 + s.rng.next() * 160;
-  spawn(s, wave.roster[Math.floor(s.rng.next() * wave.roster.length)],
-    s.player.x + Math.cos(angle) * range, s.player.y + Math.sin(angle) * range, wave);
+  const kind = wave.roster[Math.floor(s.rng.next() * wave.roster.length)];
+  spawnPoint(s, ENEMIES[kind].radius, spawnAt);
+  spawn(s, kind, spawnAt.x, spawnAt.y, wave);
 }
+const chase: Vec = { x: 0, y: 0 };
 function tickEnemies(s: GameState, dt: number): void {
   const p = s.player;
   for (const e of s.enemies) {
     if (e.hp <= 0) continue;
     if (e.spawnTime > 0) { e.spawnTime = Math.max(0, e.spawnTime - dt); continue; }
     const dx = p.x - e.x, dy = p.y - e.y, dist = Math.sqrt(dx * dx + dy * dy);
-    let dir = dist ? { x: dx / dist, y: dy / dist } : { x: 0, y: 0 };
+    chaseDirection(s, e, chase);
+    let dir: Vec = { x: chase.x, y: chase.y };
+    // Charges and shots need a clear line; around corners enemies just walk the flow field.
+    // Only ranged and charging archetypes ever ask, and only when they could act on it.
+    const ranged = e.kind === 'spitter' || e.kind === 'apex' || e.kind === 'charger';
+    const sight = ranged && dist < 600 && (e.actionTime - dt <= 0 || (e.kind === 'spitter' && dist < 285))
+      && !lineBlocked(e.x, e.y, p.x, p.y);
+    const aim = dist ? { x: dx / dist, y: dy / dist } : { x: 0, y: 0 };
     let speed = e.speed;
     e.actionTime -= dt;
     if (e.kind === 'charger') {
@@ -122,16 +133,16 @@ function tickEnemies(s: GameState, dt: number): void {
         speed = 0;
       } else if (e.chargeTime > 0) {
         e.chargeTime = Math.max(0, e.chargeTime - dt); dir = e.chargeHeading; speed *= 4.6;
-      } else if (e.actionTime <= 0 && dist < 430) {
-        e.chargeTell = CHARGE_TELEGRAPH; e.chargeHeading = dir; e.actionTime = 2.4; speed = 0;
+      } else if (e.actionTime <= 0 && dist < 430 && sight) {
+        e.chargeTell = CHARGE_TELEGRAPH; e.chargeHeading = aim; e.actionTime = 2.4; speed = 0;
       }
     }
     if (e.kind === 'spitter' || e.kind === 'apex') {
-      if (e.kind === 'spitter' && dist < 285) speed *= dist < 175 ? -0.65 : 0;
-      if (dist < 560 && e.actionTime <= 0) {
+      if (e.kind === 'spitter' && dist < 285 && sight) { speed *= dist < 175 ? -0.65 : 0; dir = aim; }
+      if (dist < 560 && e.actionTime <= 0 && sight) {
         e.actionTime = e.kind === 'apex' ? 0.85 : 1.7;
         if (s.projectiles.length < ENTITY_LIMITS.projectiles) s.projectiles.push({ x: e.x, y: e.y, radius: 6,
-          velocity: { x: dir.x * 290, y: dir.y * 290 }, damage: e.damage * 0.65, life: 2,
+          velocity: { x: aim.x * 290, y: aim.y * 290 }, damage: e.damage * 0.65, life: 2,
           pierce: 0, slow: 0, hostile: true, hit: [] });
       }
     }
@@ -139,20 +150,18 @@ function tickEnemies(s: GameState, dt: number): void {
     e.x += (dir.x * speed + e.impulse.x) * dt; e.y += (dir.y * speed + e.impulse.y) * dt;
     const decay = Math.max(0, 1 - 8 * dt);
     e.impulse.x *= decay; e.impulse.y *= decay;
-    clampBody(e);
-    if (resolveObstacles(e, contact)) {
-      // Slide along the obstacle face toward the player, committing to a side while in contact
+    if (resolveWorld(e, contact)) {
+      // Slide along the face toward the next waypoint, committing to a side while in contact
       // so a near-dead-on approach can't dither at the face centre. Ties break by id.
       const tx = -contact.y, ty = contact.x;
       if (!e.slide) {
-        const toward = tx * dx + ty * dy;
-        e.slide = Math.abs(toward) > 1e-6 ? Math.sign(toward) : e.id % 2 ? 1 : -1;
+        const toward = tx * dir.x + ty * dir.y;
+        e.slide = Math.abs(toward) > 1e-3 ? Math.sign(toward) : e.id % 2 ? 1 : -1;
       }
       const slide = Math.max(Math.abs(speed), e.speed * 0.5) * 0.9 * dt;
       e.x += tx * e.slide * slide; e.y += ty * e.slide * slide;
-      clampBody(e);
-      resolveObstacles(e);
     } else if (e.slide) e.slide = 0;
+    clampBody(e);
   }
 }
 const contact: Vec = { x: 0, y: 0 };

@@ -100,3 +100,64 @@ Verification: typecheck, 18 Vitest tests, the production build, and both Playwri
 - **Test hook:** with `?testWaveDuration`, `?testFullLoadout=1` starts runs with 6 weapons so the smoke test can sell at full inventory.
 - **Verification:** typecheck, 53 Vitest tests in 10 files, the production build, and 4 Playwright tests (2 per project) passed. With `--repeat-each=3`, 12 of 12 passed.
 - **dist/:** 39 files, 146,368 bytes (142.9 KiB), with a 71,833-byte JS bundle and a 16,533-byte CSS bundle.
+
+- Phase 9: Door Kickers style cutaway compound, wall-aware combat and navigation, chunked daylight art, decals, room shading, a minimap, and a realistic firearms reskin.
+
+## Phase 9
+
+- **Compound** (`src/engine/data/world.ts`):
+  - The playable area is a 3000 x 2600 bounding box enclosed by a convex 12-post fence with seeded wobble.
+  - It holds four roofless buildings: House (living room, kitchen, bedroom), Garage (office, garage), Apartment (hall, kitchen, bedroom) and Corner store (store, stockroom). There are 10 rooms in total, with 32-unit walls.
+  - Outside are a street with sidewalks and curbs, two dirt courtyards, walkways, two hedges, three parked cars, and a seeded tree line beyond the fence.
+  - Layouts are authored templates; the fence, trees and decoration come from a fixed seed.
+  - The player starts at (1500, 1310) on the street. `ARENA` now equals the bounding box.
+- **Geometry rules** (`world.test.ts`):
+  - every doorway is at least 180 wide (2.5x the 72-unit Juggernaut) and actually open;
+  - buildings, outdoor cover and the fence are at least 180 apart;
+  - indoor low cover is at least 90 from its walls and from other cover;
+  - the fence is convex;
+  - every room is reachable.
+- **Collision** (`src/engine/world.ts`):
+  - Walls and low cover are bucketed into a 128-unit grid. `resolveWorld` pushes bodies out of them and inside the fence half-planes.
+  - Walls and the fence stop all shots, with an `impact` event for decals. Low cover stops enemy shots only.
+  - Auto-aim and MP5 ricochets skip targets behind walls, trying up to the four nearest candidates.
+  - Enemies need a clear line to fire or charge.
+  - The Phase 8 pillars and blocks were removed.
+- **Navigation:**
+  - A 40-unit flow field (75 x 65 cells) is a 4-connected BFS from the player. It is rebuilt at most every 0.3 s, and only when the player changes cell.
+  - Enemies within 3 cells head straight at the player; farther away they step downhill toward the neighbouring cell nearest the player.
+  - Wall sliding with a committed side is kept from Phase 8.
+- **Spawning:**
+  - The host reports the camera half-extents in `state.view` each frame (desktop default 400 x 225).
+  - Spawns land on walkable, reachable ground 24 to 120 units past the view edge. The Juggernaut uses the same ring.
+  - In 400 randomized samples, spawns were never blocked or unreachable, and more than 95% were outside the view.
+- **Bot and balance:**
+  - The bot now flees the weighted sum of threats within 150 units and steers around walls with a two-distance probe. It still closes in on the Juggernaut.
+  - The 50-run gate still passes in 1.0 to 1.7 s: past Wave 3 50/50, average wave 9.82, Wave 10 wins 20/50 (Phase 8: 45/50).
+  - Weapon, enemy and economy numbers are unchanged. The drop comes from the map: walls block aim, and enemies arrive from outside the view and around corners.
+  - Late-wave surplus shops are 0/191 on Standard and 3/125 on Hardcore.
+- **Rendering** (`src/render/world-art.ts`, `canvas.ts`):
+  - The compound is painted procedurally in a matte daylight palette: olive grass, dusty courtyards, asphalt with faded lane paint and a crosswalk, sidewalks and curbs, oak planks, ceramic tile, concrete with expansion joints, carpet, and thick walls with lighter tops.
+  - Doorways get thresholds and open double door leaves with swing arcs.
+  - Furniture: beds, sofas, rugs, chairs, stoves, fridges, shelves, cabinets and benches are decoration. Tables, counters and crates are low cover, as are the hedges and cars outside.
+  - Every object casts a top-left-sun shadow down and to the right.
+  - All of it is baked once at load into 42 chunks of 512 x 512 (about 42 MB) covering the box plus a 200-unit margin, yielding between chunk rows while the title shows "Loading arena art".
+  - Each frame draws only the visible chunks, usually 4 to 9.
+  - Rooms the player isn't in get an eased cool tint of 0.12 to 0.2 alpha, one fill per visible room, never dark enough to hide anyone.
+  - Kenney sprites are still used for characters, crates and the Salvage pickup. No pack files were added or removed.
+- **Decals and effects:**
+  - A fixed 360-slot ring holds brass casings (red shells for the M870), impact marks where rounds hit walls or cover, and scuffs from dashes and kills. Only visible decals are drawn, and the ring is cleared when each wave ends.
+  - Tracers are warm and dark-rimmed so they read on pale floors. The AK-47's shockwave ring became a tracer, and every long gun now shows a muzzle flash.
+- **Minimap** (`src/ui/minimap.ts`):
+  - A schematic of the fence, street, rooms, walls and cover is baked once.
+  - It shows the player as a cyan arrow, enemies as red squares (dim while spawning), and the Juggernaut as a larger amber square.
+  - It redraws every other frame and sits under the Pause and Mute buttons, 168 px wide on desktop and 106 px on phones.
+  - The smoke test checks that it doesn't overlap the meters, the clock or the buttons at 1280x720 and 390x844.
+- **Reskin:**
+  - Display names only; weapon IDs, saves and balance are unchanged. Pulse is now Glock 17, Scatter M870, Arc MP5, Rail M24 DMR, Coil AK-47, and Cryo Riot Launcher. Each has a new layered SVG profile and a one-line description.
+  - Items were renamed to match, for example Body Armor and Red Dot Sight.
+  - UI copy changes: Hull to Health, Scrap to Salvage (the save field is still `scrap`), Supply Depot to Armory, Overcharge to Upgrade, the hull repair to Field medic / Heal, and Apex Core to Juggernaut.
+  - CSS moves to gunmetal panels with an amber action colour, olive XP and a lighter vignette. Tier borders, the 6/6 sell, the economy sinks and the shortcuts are unchanged.
+  - Player poses: the Glock uses the pistol sprite, the M24 the long-barrel sprite, and every other long gun the rifle sprite.
+- **Verification:** typecheck, 57 Vitest tests in 11 files, the production build, and 4 Playwright tests passed; 12 of 12 passed with `--repeat-each=3`. The worst wave-start frame work was 1.3 to 2.8 ms against the 16 ms budget. The smoke test now also requires at least 42 baked chunks.
+- **dist/:** 39 files, 165,394 bytes (161.5 KiB), with a 90.6 kB JS bundle and a 16.8 kB CSS bundle.

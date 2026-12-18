@@ -1,15 +1,17 @@
 :root {
   color-scheme: dark;
-  --bg: #0b0f17;
-  --surface: #111b2a;
-  --raised: #182639;
-  --line: #354861;
-  --ink: #f4f8ff;
-  --soft: #bbc9dc;
-  --accent: #79dcff;
-  --hud: rgba(6, 10, 18, .84);
-  --hud-line: #2e4260;
-  --scrap: #ffb35c;
+  /* Matte tactical palette: gunmetal panels, olive trim, amber action colour. */
+  --bg: #15181b;
+  --surface: #1e2226;
+  --raised: #282d32;
+  --line: #434a51;
+  --ink: #eef0ea;
+  --soft: #b4b9ae;
+  --accent: #e0a83a;
+  --olive: #7d8a4e;
+  --hud: rgba(22, 25, 28, .86);
+  --hud-line: #4a5157;
+  --scrap: #e9b45a;
   --tier-1: #c9d4e3;
   --tier-2: #4ea6ff;
   --tier-3: #b77bff;
@@ -22,7 +24,7 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
-::selection { background: #79dcff55; color: var(--ink); }
+::selection { background: #e0a83a55; color: var(--ink); }
 body { margin: 0; overflow: hidden; }
 #arena { display: block; width: 100%; height: 100dvh; }
 /* Edge vignette over the arena, composited off the canvas so it costs no per-frame raster work. */
@@ -32,7 +34,7 @@ body::after {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background: radial-gradient(ellipse 75% 75% at 50% 50%, #03050a00 45%, #03050a2e 70%, #03050aa8 100%);
+  background: radial-gradient(ellipse 80% 80% at 50% 50%, #10120e00 55%, #10120e1f 78%, #10120e5c 100%);
 }
 svg { display: block; }
 
@@ -54,7 +56,7 @@ button[aria-pressed='true'] { box-shadow: inset 0 -3px var(--accent); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 button:disabled { color: var(--soft); opacity: .65; cursor: not-allowed; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 800; }
-button.primary:not(:disabled):hover { background: #b2ecff; }
+button.primary:not(:disabled):hover { background: #f0c063; }
 
 /* ---------- HUD ---------- */
 
@@ -67,11 +69,21 @@ button.primary:not(:disabled):hover { background: #b2ecff; }
   pointer-events: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  grid-template-areas: 'left clock actions' 'boss boss boss';
+  grid-template-areas: 'left clock right' 'boss boss boss';
   align-items: start;
   gap: .5rem;
   font-variant-numeric: tabular-nums;
   text-shadow: 0 1px 2px #000c;
+}
+.hud-right { grid-area: right; justify-self: end; display: grid; justify-items: end; gap: .4rem; }
+.hud-minimap {
+  display: block;
+  width: 10.5rem;
+  aspect-ratio: 3000 / 2600;
+  border: 1px solid var(--hud-line);
+  border-radius: .45rem;
+  background: rgba(22, 25, 28, .72);
+  box-shadow: 0 .35rem 1rem #0007;
 }
 .hud-left { grid-area: left; display: grid; gap: .4rem; justify-items: start; width: min(100%, 17rem); }
 .hud-meters, .hud-scrap, .hud-clock {
@@ -102,7 +114,7 @@ button.primary:not(:disabled):hover { background: #b2ecff; }
 }
 .hud-meter progress::-moz-progress-bar { background: linear-gradient(#fff4 0 35%, #0000 35%), var(--meter); }
 .meter-hull { --meter: #ff5470; }
-.meter-xp { --meter: #5ef0a8; }
+.meter-xp { --meter: #a9c25e; }
 .meter-dash { --meter: #ffc24a; }
 .meter-boss { --meter: #ff3d5e; }
 .meter-dash:not(.is-ready) progress::-webkit-progress-value { background: #b98a2c; }
@@ -136,7 +148,7 @@ button.primary:not(:disabled):hover { background: #b2ecff; }
 [data-hud='time'] { font-size: 1.65rem; font-weight: 850; letter-spacing: -.01em; }
 .hud-clock.is-urgent { border-color: #ff5470; }
 .hud-clock.is-urgent [data-hud='time'] { color: #ff7a8e; }
-.hud-actions { grid-area: actions; justify-self: end; display: flex; gap: .4rem; }
+.hud-actions { display: flex; gap: .4rem; }
 .hud-actions button { pointer-events: auto; }
 .icon-button {
   display: grid;
@@ -442,6 +454,7 @@ button:disabled .keycap { opacity: .35; }
   [data-hud='wave'] { font-size: .62rem; letter-spacing: .12em; }
   [data-hud='time'] { font-size: 1.3rem; }
   .hud-actions { gap: .3rem; }
+  .hud-minimap { width: 6.6rem; }
   .shop-actions > button:not(.start) { flex: 1 1 0; }
 }
 @media (prefers-reduced-motion: reduce) {

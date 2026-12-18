@@ -1,5 +1,5 @@
 import { WEAPONS } from './data/weapons';
-import { hitsObstacle } from './obstacles';
+import { blocked, lineBlocked } from './world';
 import { SpatialHash } from './spatial';
 import type { Body, Enemy, GameState, Projectile } from './types';
 
@@ -35,18 +35,27 @@ function hit(state: GameState, e: Enemy, damage: number, crit: boolean, slow: nu
   }
 }
 
+/**
+ * Nearest active enemy in range with a clear line through walls (low cover doesn't
+ * block player fire), so auto-aim never empties a magazine into brick.
+ */
 function nearest(grid: SpatialHash<Enemy>, from: Body, range: number, visited?: Enemy[]): Enemy | undefined {
-  let best: Enemy | undefined;
-  let limit = range * range;
-  for (const e of grid.query(from.x, from.y, range)) {
-    if (!active(e) || visited?.includes(e)) continue;
-    const d = (e.x - from.x) ** 2 + (e.y - from.y) ** 2;
-    if (d < limit || (d === limit && (!best || e.id < best.id))) {
-      limit = d;
-      best = e;
+  const candidates = grid.query(from.x, from.y, range);
+  const limit = range * range;
+  // Up to four nearest-first attempts; blocked candidates are skipped.
+  let skipped: Enemy[] | undefined;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    let best: Enemy | undefined, bestD = limit;
+    for (const e of candidates) {
+      if (!active(e) || visited?.includes(e) || skipped?.includes(e)) continue;
+      const d = (e.x - from.x) ** 2 + (e.y - from.y) ** 2;
+      if (d < bestD || (d === bestD && (!best || e.id < best.id))) { bestD = d; best = e; }
     }
+    if (!best) return undefined;
+    if (!lineBlocked(from.x, from.y, best.x, best.y)) return best;
+    (skipped ??= []).push(best);
   }
-  return best;
+  return undefined;
 }
 
 /** First time of impact along a segment, or Infinity for a miss. */
@@ -155,8 +164,11 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
     shot.x += dx;
     shot.y += dy;
     shot.life -= travel;
-    // Cover stops hostile fire; player shots pass over the low cover so auto-aim never wastes a volley.
-    if (shot.hostile && hitsObstacle(shot.x, shot.y, shot.radius)) continue;
+    // Walls and the fence stop every shot; low cover stops enemy fire only.
+    if (blocked(shot.x, shot.y, shot.radius * 0.5, shot.hostile)) {
+      state.events?.push({ type: 'impact', x: shot.x - dx * 0.5, y: shot.y - dy * 0.5, hostile: shot.hostile });
+      continue;
+    }
     if (shot.life > 0) state.projectiles[kept++] = shot;
   }
   state.projectiles.length = kept;

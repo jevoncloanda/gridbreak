@@ -4,7 +4,7 @@ import { continueEndless, createGame, FIXED_DT, step } from './engine/sim';
 import { WEAPON_LIMIT } from './engine/shop';
 import { Synth } from './audio/synth';
 import { Effects } from './render/effects';
-import { ArenaCanvas } from './render/canvas';
+import { ArenaCanvas, viewExtent } from './render/canvas';
 import { loadAssets } from './render/assets';
 import { loadSave, recordRun, writeSave, type RunTally } from './storage/save';
 import { Hud } from './ui/hud';
@@ -14,7 +14,8 @@ import { TouchControls } from './ui/touch';
 
 const modal = document.querySelector<HTMLElement>('#modal')!;
 const hudRoot = document.querySelector<HTMLElement>('#hud')!;
-const canvas = new ArenaCanvas(document.querySelector<HTMLCanvasElement>('#arena')!);
+const canvasElement = document.querySelector<HTMLCanvasElement>('#arena')!;
+const canvas = new ArenaCanvas(canvasElement);
 const requestedDuration = Number(new URLSearchParams(location.search).get('testWaveDuration'));
 const override = Number.isFinite(requestedDuration) && requestedDuration > 0 ? requestedDuration : undefined;
 /** Test-only: with ?testWaveDuration, ?testFullLoadout=1 starts runs at the 6-weapon cap. */
@@ -28,8 +29,8 @@ window.addEventListener('keydown', () => synth.unlock());
 let state = createGame(1, override);
 let title = true, paused = false, dash = false, accumulator = 0, loading = true;
 let tally: RunTally = { kills: 0, won: false };
-loadAssets().then(assets => {
-  canvas.setAssets(assets);
+loadAssets().then(async assets => {
+  await canvas.setAssets(assets);
   canvas.prewarm(ctx => effects.prewarm(ctx));
   loading = false;
   if (title) refresh();
@@ -111,6 +112,8 @@ function frame(now: number) {
   const elapsed = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
   if (running()) {
+    // Spawns land just outside whatever this screen shows.
+    state.view = viewExtent(canvasElement.clientWidth || 1280, canvasElement.clientHeight || 720);
     const stopped = Math.min(elapsed, effects.hitStop);
     effects.hitStop -= stopped;
     accumulator += elapsed - stopped;
@@ -135,6 +138,8 @@ function frame(now: number) {
       if (state.phase !== 'wave') {
         recordRun(save, state, tally, true);
         writeSave(save);
+        // Each wave starts on a clean floor.
+        effects.clearDecals();
         refresh();
       }
     }
@@ -144,7 +149,8 @@ function frame(now: number) {
   canvas.draw(state, paused ? 0 : elapsed, {
     offset: save.shake ? effects.offset : undefined, flash: effects.flash,
     recoil: effects.recoil, recoilWeapon: effects.recoilWeapon,
-  }, ctx => effects.draw(ctx));
+  }, ctx => effects.draw(ctx), (ctx, view) => effects.drawDecals(ctx, view));
+  hud.updateMap(state);
   if (frameWork) {
     frameWork.push(performance.now() - started);
     if (frameWork.length > 600) frameWork.splice(0, frameWork.length - 600);

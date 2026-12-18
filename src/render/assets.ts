@@ -47,9 +47,9 @@ const CHARACTERS = {
 type Character = keyof typeof CHARACTERS;
 const MUZZLE: Record<Pose, [number, number]> = { gun: [31, 10], machine: [31, 10], silencer: [36, 10], hold: [17, 0] };
 
-/** Primary weapon -> player pose. Coil is a close-range shockwave, so the player braces with open hands. */
+/** Primary weapon -> player pose: the Glock is a sidearm, the M24's long barrel uses the silencer pose, every other long gun the rifle pose. */
 export const WEAPON_POSE: Record<WeaponId, Pose> = {
-  pulse: 'gun', arc: 'gun', scatter: 'machine', cryo: 'machine', rail: 'silencer', coil: 'hold',
+  pulse: 'gun', arc: 'machine', scatter: 'machine', cryo: 'machine', rail: 'silencer', coil: 'machine',
 };
 
 export const SCRAP_ICON = assetUrl('Tiles/tile_290.png');

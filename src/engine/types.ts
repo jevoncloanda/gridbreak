@@ -15,7 +15,7 @@ export interface Shop { slots: (Offer | null)[]; locked: boolean; rerolls: numbe
 export interface InputSnapshot { move: Vec; dash?: boolean }
 export type RunPhase = 'wave' | 'shop' | 'victory' | 'dead';
 export type Difficulty = 'standard' | 'hardcore';
-export interface GameState { rng: Random; player: Player; enemies: Enemy[]; projectiles: Projectile[]; gems: Gem[]; shop: Shop; phase: RunPhase; waveDurationOverride?: number; events?: FrameEvent[]; wave: number; time: number; spawnClock: number; nextId: number; won: boolean; bossDefeated: boolean; difficulty: Difficulty; kills: number }
+export interface GameState { rng: Random; player: Player; enemies: Enemy[]; projectiles: Projectile[]; gems: Gem[]; shop: Shop; phase: RunPhase; waveDurationOverride?: number; events?: FrameEvent[]; wave: number; time: number; spawnClock: number; nextId: number; won: boolean; bossDefeated: boolean; difficulty: Difficulty; kills: number; /** Camera half-extents in world units, reported by the host; spawns land just outside this. */ view?: { halfWidth: number; halfHeight: number } }
 export type ItemId = 'plating' | 'thrusters' | 'shield' | 'phase' | 'scope' | 'amplifier' | 'capacitor' | 'repair' | 'overclock' | 'bulwark' | 'glassLens' | 'lightFrame';
 export interface ItemDefinition { name: string; price: number; stats: Partial<Stats> }
 
@@ -26,4 +26,5 @@ export type FrameEvent =
   | { type: 'hurt'; damage: number }
   | { type: 'fire'; weapon: WeaponId; x: number; y: number }
   | { type: 'beam'; weapon: WeaponId; from: Vec; to: Vec }
+  | { type: 'impact'; x: number; y: number; hostile: boolean }
   | { type: 'scrap' | 'level' | 'boss' };

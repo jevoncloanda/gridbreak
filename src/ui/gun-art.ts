@@ -1,83 +1,100 @@
 import type { Tier, WeaponId } from '../engine/types';
 
 /*
- * Layered weapon illustrations, authored as inline SVG so thumbnails stay crisp at any
- * size. Each archetype has its own silhouette; `currentColor` carries the weapon accent
- * and `--tier` (set by the caller's tier class) colours the trim and tier pips.
+ * Side-profile firearm illustrations, authored as inline SVG so thumbnails stay crisp
+ * at any size. Shapes are layered: furniture (stock, grip), receiver, barrel and
+ * magazine, then highlights. `currentColor` carries the weapon's accent on small
+ * details (sights, rails, pump), and `--tier` colours the tier pips and trim.
  * 96x48 viewBox, muzzle pointing right.
  */
 
-const METAL_DARK = '#1f2838';
-const METAL = '#3a475d';
-const METAL_LIGHT = '#71839f';
-const OUTLINE = '#0a0f18';
+const POLY = '#262a30';
+const STEEL = '#3d434b';
+const STEEL_LIGHT = '#6f7882';
+const WOOD = '#8a5a32';
+const WOOD_LIGHT = '#a9733f';
+const OLIVE = '#5d6541';
+const LINE = '#0d1014';
 
-const outline = `stroke="${OUTLINE}" stroke-width="1.5" stroke-linejoin="round"`;
+const o = `stroke="${LINE}" stroke-width="1.2" stroke-linejoin="round"`;
+const shine = (x: number, y: number, w: number) => `<rect x="${x}" y="${y}" width="${w}" height="1.4" rx=".7" fill="#ffffff" opacity=".22"/>`;
 
 const BODIES: Record<WeaponId, string> = {
-  // Compact sidearm with a ring emitter.
+  // Glock 17: squared polymer slide, angled grip, trigger guard.
   pulse: `
-    <path d="M26 28h12l-3 14h-10z" fill="${METAL_DARK}" ${outline}/>
-    <rect x="18" y="15" width="44" height="15" rx="4" fill="${METAL}" ${outline}/>
-    <rect x="22" y="17" width="36" height="3" rx="1.5" fill="${METAL_LIGHT}"/>
-    <rect x="62" y="18" width="12" height="9" rx="2" fill="${METAL_DARK}" ${outline}/>
-    <rect x="30" y="22" width="18" height="5" rx="2" fill="currentColor"/>
-    <circle cx="79" cy="22.5" r="6" fill="none" stroke="currentColor" stroke-width="3"/>
-    <circle cx="79" cy="22.5" r="2" fill="#fff"/>`,
-  // Wide body, pump and three stacked barrels.
+    <path d="M30 24h20l-1 3h-4l-3 15H31l2-15h-3z" fill="${POLY}" ${o}/>
+    <path d="M42 27c0 4 2 5 5 5h3" fill="none" stroke="${LINE}" stroke-width="2"/>
+    <rect x="24" y="14" width="44" height="10" rx="1.5" fill="${STEEL}" ${o}/>
+    ${shine(27, 15.5, 38)}
+    <path d="M27 18h8M27 20.5h8" stroke="${LINE}" stroke-width=".9" opacity=".7"/>
+    <rect x="64" y="12" width="2.5" height="2.5" fill="currentColor"/>
+    <rect x="27" y="12" width="3" height="2.5" fill="currentColor"/>
+    <rect x="68" y="16.5" width="4" height="4" fill="${POLY}" ${o}/>`,
+  // M870: buttstock, receiver, barrel over magazine tube, pump forend.
   scatter: `
-    <path d="M4 18h14v12H8z" fill="${METAL_DARK}" ${outline}/>
-    <path d="M24 29h10l-2 12h-9z" fill="${METAL_DARK}" ${outline}/>
-    <rect x="16" y="14" width="44" height="17" rx="3" fill="${METAL}" ${outline}/>
-    <rect x="58" y="14" width="28" height="5" rx="1.5" fill="${METAL_DARK}" ${outline}/>
-    <rect x="58" y="20.5" width="30" height="5" rx="1.5" fill="${METAL_DARK}" ${outline}/>
-    <rect x="58" y="27" width="28" height="5" rx="1.5" fill="${METAL_DARK}" ${outline}/>
-    <rect x="38" y="31" width="30" height="6" rx="2" fill="${METAL_LIGHT}" ${outline}/>
-    <rect x="22" y="18" width="5" height="9" rx="1" fill="currentColor"/>
-    <rect x="29" y="18" width="5" height="9" rx="1" fill="currentColor"/>
-    <rect x="36" y="18" width="5" height="9" rx="1" fill="currentColor"/>`,
-  // Energy blade on a guarded hilt, lightning along the edge.
+    <path d="M3 20l20-3v10l-20 6z" fill="${OLIVE}" ${o}/>
+    <path d="M22 26l6 1-3 9h-5z" fill="${OLIVE}" ${o}/>
+    <rect x="22" y="16" width="22" height="11" rx="1.5" fill="${STEEL}" ${o}/>
+    ${shine(24, 17.5, 18)}
+    <rect x="44" y="17" width="50" height="4" rx="1" fill="${STEEL}" ${o}/>
+    <rect x="44" y="22" width="40" height="4" rx="1" fill="${POLY}" ${o}/>
+    <rect x="52" y="20.5" width="20" height="7.5" rx="2" fill="currentColor" ${o}/>
+    <path d="M54 22v4.5M57 22v4.5M60 22v4.5M63 22v4.5M66 22v4.5M69 22v4.5" stroke="${LINE}" stroke-width=".8" opacity=".6"/>
+    <rect x="90" y="15" width="2" height="2.5" fill="${STEEL_LIGHT}"/>`,
+  // MP5: retractable stock, receiver with cocking tube, curved mag, slim handguard.
   arc: `
-    <rect x="6" y="20" width="22" height="8" rx="3" fill="${METAL_DARK}" ${outline}/>
-    <rect x="28" y="11" width="6" height="26" rx="2" fill="${METAL}" ${outline}/>
-    <path d="M34 17 86 22l4 2-4 2-52 5z" fill="${METAL_LIGHT}" ${outline}/>
-    <path d="M36 24h8l4-4 5 7 5-7 5 7 5-7 5 7 6-3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M86 18l6-4M86 30l6 4" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>`,
-  // Long twin rails with charging coils.
+    <path d="M4 18h16M4 26h16M4 18v8" fill="none" stroke="${STEEL_LIGHT}" stroke-width="2.4" stroke-linecap="round"/>
+    <rect x="19" y="16" width="34" height="10" rx="2" fill="${POLY}" ${o}/>
+    <rect x="21" y="12.5" width="44" height="4" rx="2" fill="${STEEL}" ${o}/>
+    <path d="M30 26l4 1-2 10h-5z" fill="${POLY}" ${o}/>
+    <path d="M42 26h6c1 5 2 9 5 12l-5 2c-4-4-6-9-6-14z" fill="${STEEL}" ${o}/>
+    <rect x="53" y="17" width="16" height="8" rx="2.5" fill="${POLY}" ${o}/>
+    <rect x="69" y="18.5" width="16" height="3.5" rx="1" fill="${STEEL}" ${o}/>
+    <path d="M64 12.5v-3h4v3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+    ${shine(22, 13.5, 40)}`,
+  // M24 DMR: long stock with cheek rest, bolt handle, scoped receiver, heavy barrel.
   rail: `
-    <path d="M2 19h14v11H6z" fill="${METAL_DARK}" ${outline}/>
-    <rect x="14" y="15" width="28" height="18" rx="3" fill="${METAL}" ${outline}/>
-    <path d="M22 33h8l-2 9h-7z" fill="${METAL_DARK}" ${outline}/>
-    <rect x="40" y="15.5" width="54" height="4" rx="1" fill="${METAL_LIGHT}" ${outline}/>
-    <rect x="40" y="28.5" width="54" height="4" rx="1" fill="${METAL_LIGHT}" ${outline}/>
-    <path d="M42 24h50" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-    <rect x="50" y="13" width="5" height="22" rx="1.5" fill="currentColor" ${outline}/>
-    <rect x="63" y="13" width="5" height="22" rx="1.5" fill="currentColor" ${outline}/>
-    <rect x="76" y="13" width="5" height="22" rx="1.5" fill="currentColor" ${outline}/>`,
-  // Pressurised tank feeding a flared nozzle with frost fins.
+    <path d="M2 21c6-3 14-4 22-4h20v8H28l-6 7H10c-4 0-7-4-8-11z" fill="${OLIVE}" ${o}/>
+    <rect x="42" y="18" width="16" height="7" rx="1.5" fill="${STEEL}" ${o}/>
+    <rect x="58" y="19.5" width="36" height="3.5" rx="1" fill="${STEEL}" ${o}/>
+    <path d="M46 25v4h-3" fill="none" stroke="${STEEL_LIGHT}" stroke-width="2" stroke-linecap="round"/>
+    <rect x="34" y="9" width="30" height="5" rx="2.5" fill="${POLY}" ${o}/>
+    <rect x="30" y="7.5" width="7" height="8" rx="2" fill="${POLY}" ${o}/>
+    <rect x="60" y="7.5" width="8" height="8" rx="2" fill="${POLY}" ${o}/>
+    <path d="M40 14v4M56 14v4" stroke="${STEEL}" stroke-width="2.4"/>
+    <circle cx="66" cy="11.5" r="2" fill="currentColor"/>
+    ${shine(36, 10, 26)}`,
+  // Riot launcher: folding stock, foregrip, six-shot drum, wide stubby barrel.
   cryo: `
-    <path d="M26 30h10l-2 12h-9z" fill="${METAL_DARK}" ${outline}/>
-    <rect x="12" y="15" width="44" height="17" rx="5" fill="${METAL}" ${outline}/>
-    <circle cx="27" cy="23.5" r="9" fill="currentColor" ${outline}/>
-    <circle cx="24.5" cy="21" r="2.5" fill="#fff" opacity=".75"/>
-    <path d="M56 17h16l14-5v23l-14-5H56z" fill="${METAL_DARK}" ${outline}/>
-    <path d="M62 14l3-5 3 5M62 33l3 5 3-5M74 12l3-5 3 5M74 35l3 5 3-5" fill="currentColor" stroke="${OUTLINE}" stroke-width="1"/>
-    <path d="M86 18v11" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>`,
-  // Shockwave emitter: a mounted ring stack.
+    <path d="M3 18h14v4H7v6H3z" fill="${STEEL_LIGHT}" ${o}/>
+    <path d="M24 26l6 1-3 11h-5z" fill="${POLY}" ${o}/>
+    <rect x="16" y="16" width="20" height="10" rx="2" fill="${POLY}" ${o}/>
+    <circle cx="44" cy="23" r="11" fill="${STEEL}" ${o}/>
+    <circle cx="44" cy="17" r="2.6" fill="${POLY}"/><circle cx="49.2" cy="20" r="2.6" fill="${POLY}"/>
+    <circle cx="49.2" cy="26" r="2.6" fill="${POLY}"/><circle cx="44" cy="29" r="2.6" fill="${POLY}"/>
+    <circle cx="38.8" cy="26" r="2.6" fill="${POLY}"/><circle cx="38.8" cy="20" r="2.6" fill="${POLY}"/>
+    <rect x="54" y="15" width="34" height="11" rx="2" fill="${OLIVE}" ${o}/>
+    <rect x="86" y="13.5" width="7" height="14" rx="1.5" fill="${POLY}" ${o}/>
+    <path d="M64 26l4 1-2 9h-4z" fill="${POLY}" ${o}/>
+    <rect x="58" y="12" width="20" height="3" rx="1" fill="currentColor" ${o}/>`,
+  // AK-47: wood stock and handguard, banana magazine, gas tube, muzzle brake.
   coil: `
-    <path d="M10 26h12l-3 14H9z" fill="${METAL_DARK}" ${outline}/>
-    <rect x="8" y="16" width="34" height="12" rx="3" fill="${METAL}" ${outline}/>
-    <rect x="40" y="19" width="10" height="6" fill="${METAL_LIGHT}" ${outline}/>
-    <circle cx="66" cy="22" r="17" fill="${METAL_DARK}" ${outline}/>
-    <circle cx="66" cy="22" r="13" fill="none" stroke="currentColor" stroke-width="3"/>
-    <circle cx="66" cy="22" r="7.5" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".8"/>
-    <circle cx="66" cy="22" r="3" fill="#fff"/>`,
+    <path d="M2 19l22-2v8L4 32z" fill="${WOOD}" ${o}/>
+    <path d="M23 25l6 1-3 10h-5z" fill="${WOOD}" ${o}/>
+    <rect x="22" y="16" width="26" height="10" rx="1.2" fill="${STEEL}" ${o}/>
+    <path d="M36 26h7c0 6 2 10 6 13l-5 3c-5-4-8-9-8-16z" fill="${STEEL}" ${o}/>
+    <rect x="48" y="18.5" width="20" height="7" rx="2" fill="${WOOD_LIGHT}" ${o}/>
+    <rect x="48" y="14" width="24" height="3" rx="1.5" fill="${STEEL}" ${o}/>
+    <rect x="68" y="19.5" width="20" height="3" rx="1" fill="${STEEL}" ${o}/>
+    <rect x="88" y="18.5" width="6" height="5" rx="1" fill="${POLY}" ${o}/>
+    <path d="M78 19.5v-5h2v5" fill="currentColor"/>
+    ${shine(24, 17.5, 22)}`,
 };
 
 /** Tier pips plus, from Tier 2, a tier-coloured underline trim. */
 function tierLayer(tier: Tier): string {
   let pips = '';
-  for (let i = 0; i < tier; i++) pips += `<path d="M${8 + i * 9} 44l3-3 3 3-3 3z" fill="var(--tier, #c9d4e3)" stroke="${OUTLINE}" stroke-width="1"/>`;
+  for (let i = 0; i < tier; i++) pips += `<path d="M${8 + i * 9} 44l3-3 3 3-3 3z" fill="var(--tier, #c9d4e3)" stroke="${LINE}" stroke-width="1"/>`;
   const trim = tier >= 2 ? `<path d="M${8 + tier * 9 + 2} 44H92" stroke="var(--tier, #c9d4e3)" stroke-width="1.5" stroke-linecap="round" opacity="${0.35 + tier * 0.12}"/>` : '';
   return pips + trim;
 }
@@ -85,3 +102,13 @@ function tierLayer(tier: Tier): string {
 export function gunArt(kind: WeaponId, tier: Tier = 1): string {
   return `<svg class="gun-svg" viewBox="0 0 96 48" aria-hidden="true" focusable="false">${BODIES[kind]}${tierLayer(tier)}</svg>`;
 }
+
+/** One-line description shown under each weapon's name. */
+export const WEAPON_BLURB: Record<WeaponId, string> = {
+  pulse: '9mm service pistol',
+  scatter: '12-gauge pump shotgun',
+  arc: '9mm SMG, rounds ricochet',
+  rail: '7.62mm marksman rifle, pierces',
+  cryo: '40mm less-lethal, slows targets',
+  coil: '7.62mm assault rifle, close bursts',
+};

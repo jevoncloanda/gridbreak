@@ -7,7 +7,7 @@ import {
 import type { GameState, ItemId, Stats, Tier, Weapon, WeaponId } from '../engine/types';
 import { SCRAP_ICON } from '../render/assets';
 import { WEAPON_COLOR } from '../render/sprites';
-import { gunArt } from './gun-art';
+import { gunArt, WEAPON_BLURB } from './gun-art';
 import { ITEM_ICONS, WEAPON_GLYPHS } from './icons';
 
 /** Inventory slot awaiting its second "Confirm sell" press, as `index:kind:tier`. */
@@ -15,8 +15,8 @@ let armedSell: string | null = null;
 
 const UPGRADE_REROLL = 3;
 const statLabels: Record<keyof Stats, string> = {
-  maxHp: 'max HP', speed: 'speed', armor: 'armor', dodge: 'dodge', crit: 'crit',
-  damage: 'damage', haste: 'haste', regen: 'HP/sec',
+  maxHp: 'max health', speed: 'speed', armor: 'armor', dodge: 'dodge', crit: 'crit',
+  damage: 'damage', haste: 'haste', regen: 'health/sec',
 };
 const percentage = new Set(['dodge', 'crit', 'damage', 'haste']);
 
@@ -124,7 +124,7 @@ function statList(stats: Stat[]): HTMLUListElement {
   return list;
 }
 
-/** Button with a label and an optional Scrap cost, separated by layout rather than glyphs. */
+/** Button with a label and an optional Salvage cost, separated by layout rather than glyphs. */
 function makeButton(label: string, action: () => void, disabled = false, cost?: number, key?: string): HTMLButtonElement {
   const button = el('button');
   button.type = 'button';
@@ -141,7 +141,7 @@ function makeButton(label: string, action: () => void, disabled = false, cost?: 
   if (cost !== undefined) {
     button.append(' ');
     const price = el('span', 'cost');
-    price.append(scrapIcon(), `${cost} Scrap`);
+    price.append(scrapIcon(), `${cost} Salvage`);
     button.append(price);
   }
   return button;
@@ -156,12 +156,12 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
 
   const head = el('header', 'shop-head');
   const titles = el('div');
-  const heading = el('h1', undefined, 'Supply Depot');
+  const heading = el('h1', undefined, 'Armory');
   heading.id = 'shop-heading';
   titles.append(heading, el('p', 'shop-status', `Wave ${state.wave} complete`));
   const wallet = el('p', 'wallet');
   const amount = el('strong', undefined, String(player.scrap));
-  wallet.append(scrapIcon(), amount, ' ', el('span', undefined, 'Scrap'));
+  wallet.append(scrapIcon(), amount, ' ', el('span', undefined, 'Salvage'));
   head.append(titles, wallet);
   panel.append(head);
 
@@ -210,7 +210,7 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
     const name = weapon ? WEAPONS[offer.weapon][offer.tier].name : ITEMS[offer.item].name;
     const card = el('article', `shop-card ${weapon ? `tier-${offer.tier}` : 'tier-item'}`);
     const art = weapon ? weaponArt(offer.weapon, offer.tier) : itemArt(offer.item);
-    art.append(el('span', 'tier-badge', weapon ? `Tier ${offer.tier}` : 'Module'));
+    art.append(el('span', 'tier-badge', weapon ? `Tier ${offer.tier}` : 'Gear'));
     const merge = weapon ? mergedTier(player.weapons, offer.weapon, offer.tier) : null;
     if (merge) {
       card.classList.add('will-merge');
@@ -223,21 +223,23 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
     if (eligible) {
       button = makeButton('Buy', act(() => buyOffer(state, index)), false, offer.price, key);
       button.classList.add('buy', 'primary');
-      button.setAttribute('aria-label', `${name}: Buy ${offer.price} Scrap`);
+      button.setAttribute('aria-label', `${name}: Buy ${offer.price} Salvage`);
     } else {
       const reason = affordable ? 'Inventory full' : `Need ${offer.price - player.scrap} more`;
       button = makeButton(reason, () => undefined, true, affordable ? undefined : offer.price, key);
       button.classList.add('buy');
-      button.setAttribute('aria-label', `${name}: ${affordable ? 'Inventory full' : `${offer.price} Scrap needed`}`);
+      button.setAttribute('aria-label', `${name}: ${affordable ? 'Inventory full' : `${offer.price} Salvage needed`}`);
       card.classList.add('is-unavailable');
     }
     if (!leveling) shortcuts.digits[index] = button;
-    card.append(art, el('h3', undefined, name), statList(weapon ? weaponStats(offer.weapon, offer.tier) : itemStats(offer.item)), button);
+    card.append(art, el('h3', undefined, name));
+    if (weapon) card.append(el('p', 'card-note', WEAPON_BLURB[offer.weapon]));
+    card.append(statList(weapon ? weaponStats(offer.weapon, offer.tier) : itemStats(offer.item)), button);
     offers.append(card);
   });
 
   const inventory = section(`Weapons (${player.weapons.length}/${WEAPON_LIMIT})`, 'loadout-list',
-    'Matching weapons below Tier 4 merge on purchase or overcharge');
+    'Matching weapons below Tier 4 merge on purchase or upgrade');
   const lastWeapon = player.weapons.length <= 1;
   player.weapons.forEach(({ kind, tier }, index) => {
     const weaponName = WEAPONS[kind][tier].name;
@@ -251,11 +253,11 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
     const upgrade = overchargeCost(state, index);
     const overcharge = upgrade === null
       ? makeButton('Max tier', () => undefined, true)
-      : makeButton(`Overcharge T${tier + 1}`, act(() => overchargeWeapon(state, index)), player.scrap < upgrade, upgrade);
+      : makeButton(`Upgrade T${tier + 1}`, act(() => overchargeWeapon(state, index)), player.scrap < upgrade, upgrade);
     overcharge.classList.add('overcharge');
     overcharge.setAttribute('aria-label', upgrade === null
       ? `${weaponName} Tier ${tier}: max tier`
-      : `Overcharge ${weaponName} to Tier ${tier + 1} for ${upgrade} Scrap`);
+      : `Upgrade ${weaponName} to Tier ${tier + 1} for ${upgrade} Salvage`);
     const refund = sellRefund({ kind, tier, cooldown: 0 });
     const key = `${index}:${kind}:${tier}`;
     const armed = armedSell === key;
@@ -270,7 +272,7 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
     if (armed) sell.classList.add('is-armed');
     sell.setAttribute('aria-label', lastWeapon
       ? `${weaponName} Tier ${tier}: your last weapon can't be sold`
-      : `${armed ? 'Confirm selling' : 'Sell'} ${weaponName} Tier ${tier} for ${refund} Scrap`);
+      : `${armed ? 'Confirm selling' : 'Sell'} ${weaponName} Tier ${tier} for ${refund} Salvage`);
     if (lastWeapon) sell.title = 'Keep at least one weapon equipped';
     actionsBox.append(overcharge, sell);
     row.append(gun, text, actionsBox);
@@ -281,13 +283,13 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
   const repairCard = el('article', 'service-card');
   const heal = Math.min(player.stats.maxHp - player.hp, player.stats.maxHp * REPAIR_FRACTION);
   const hull = el('span', 'service-text');
-  hull.append(el('span', 'loadout-name', 'Hull repair'),
-    el('span', 'loadout-role', `${Math.ceil(player.hp)} / ${player.stats.maxHp} Hull`));
+  hull.append(el('span', 'loadout-name', 'Field medic'),
+    el('span', 'loadout-role', `${Math.ceil(player.hp)} / ${player.stats.maxHp} Health`));
   const repairPrice = repairCost(state);
   const full = player.hp >= player.stats.maxHp;
-  const repair = makeButton(full ? 'Hull full' : `Repair +${Math.ceil(heal)}`, act(() => repairHull(state)), !canRepair(state), full ? undefined : repairPrice);
+  const repair = makeButton(full ? 'Health full' : `Heal +${Math.ceil(heal)}`, act(() => repairHull(state)), !canRepair(state), full ? undefined : repairPrice);
   repair.classList.add('repair');
-  repair.setAttribute('aria-label', full ? 'Hull repair: hull is full' : `Repair ${Math.ceil(heal)} Hull for ${repairPrice} Scrap`);
+  repair.setAttribute('aria-label', full ? 'Field medic: health is full' : `Heal ${Math.ceil(heal)} Health for ${repairPrice} Salvage`);
   repairCard.append(hull, repair);
   services.append(repairCard);
 

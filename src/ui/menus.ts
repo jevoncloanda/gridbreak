@@ -13,21 +13,21 @@ type Actions = {
 type ButtonAction = Exclude<keyof Actions, 'loadout'>;
 
 const content: Record<View, { title: string; caption: string; eyebrow: string }> = {
-  title: { title: 'GRIDBREAK', eyebrow: 'Arena Survival', caption: 'Survive ten waves. Spend Scrap between waves. Defeat the Apex Core.' },
-  pause: { title: 'Paused', eyebrow: 'Systems on standby', caption: 'Resume when you’re ready.' },
-  dead: { title: 'Run Over', eyebrow: 'Signal lost', caption: 'Rearm and try another run.' },
-  victory: { title: 'Victory', eyebrow: 'Campaign complete', caption: 'Apex Core defeated. Enter Endless to see how far you can go.' },
+  title: { title: 'GRIDBREAK', eyebrow: 'Compound Defense', caption: 'Hold the compound for ten waves. Spend Salvage at the Armory between waves. Take down the Juggernaut.' },
+  pause: { title: 'Paused', eyebrow: 'Holding position', caption: 'Resume when you’re ready.' },
+  dead: { title: 'Run Over', eyebrow: 'Operator down', caption: 'Re-equip and try another run.' },
+  victory: { title: 'Victory', eyebrow: 'Compound secured', caption: 'Juggernaut down. Enter Endless to see how far you can go.' },
 };
 
 const LOADOUTS: Record<StartingWeapon, { name: string; role: string }> = {
-  pulse: { name: 'Pulse Pistol', role: 'Long-range single shots' },
-  scatter: { name: 'Scattergun', role: 'Close-range spread' },
-  arc: { name: 'Arc Blade', role: 'Chains between targets' },
-  rail: { name: 'Rail Lance', role: 'Slow, piercing shots' },
+  pulse: { name: 'Glock 17', role: '9mm pistol, long reach' },
+  scatter: { name: 'M870', role: 'Pump shotgun, close spread' },
+  arc: { name: 'MP5', role: 'SMG, ricochets between targets' },
+  rail: { name: 'M24 DMR', role: 'Marksman rifle, pierces' },
 };
 const DIFFICULTY_ROLE: Record<Difficulty, string> = {
   standard: 'The intended campaign',
-  hardcore: '+35% enemy HP, +20% spawns and Scrap per wave',
+  hardcore: '+35% enemy HP, +20% spawns and Salvage per wave',
 };
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {

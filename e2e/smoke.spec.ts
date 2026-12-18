@@ -93,12 +93,14 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   await expect(arena).toHaveAttribute('data-assets', 'ready');
   await expect(arena).toHaveAttribute('data-assets-failed', '0');
   expect(Number(await arena.getAttribute('data-assets-loaded'))).toBeGreaterThan(20);
+  // The compound is pre-baked into 512 px chunks before Play unlocks.
+  expect(Number(await arena.getAttribute('data-chunks'))).toBeGreaterThanOrEqual(42);
   const mute = title.getByRole('button', { name: 'Mute audio' });
   await expect(mute).toHaveAttribute('aria-pressed', 'false');
   // Non-default loadout: the choice must reach the engine and persist.
-  const scattergun = title.getByRole('radio', { name: /^Scattergun/ });
+  const scattergun = title.getByRole('radio', { name: /^M870/ });
   const hardcore = title.getByRole('radio', { name: /^Hardcore/ });
-  await expect(title.getByRole('radio', { name: /^Pulse Pistol/ })).toBeChecked();
+  await expect(title.getByRole('radio', { name: /^Glock 17/ })).toBeChecked();
   await expect(title.getByRole('radio', { name: /^Standard/ })).toBeChecked();
   await scattergun.check();
   await hardcore.check();
@@ -159,7 +161,7 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   await expectViewportFit(page, '#hud');
   await expectImagesLoaded(page, '#hud');
   expect(await page.evaluate(() => {
-    const boxes = ['.hud-left', '.hud-clock', '.hud-actions'].map(s => document.querySelector(s)!.getBoundingClientRect());
+    const boxes = ['.hud-left', '.hud-clock', '.hud-actions', '.hud-minimap'].map(s => document.querySelector(s)!.getBoundingClientRect());
     return boxes.every((a, i) => boxes.every((b, j) => i === j || a.right <= b.left || b.right <= a.left
       || a.bottom <= b.top || b.bottom <= a.top));
   }), 'HUD groups overlap').toBe(true);
@@ -172,7 +174,7 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   else await page.keyboard.press('Escape');
   await expect(pause).toBeHidden();
 
-  const shop = page.getByRole('dialog', { name: 'Supply Depot' });
+  const shop = page.getByRole('dialog', { name: 'Armory' });
   await expect(shop).toBeVisible({ timeout: 8_000 });
   await expect(shop.getByText('Wave 1 complete')).toBeVisible();
   await expectViewportFit(page, '.shop-panel');
@@ -187,8 +189,8 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   await expect(offers.getByRole('heading')).toHaveText(offerNames);
   await shop.getByRole('button', { name: 'Unlock offers' }).click();
   await expect(shop.getByRole('button', { name: 'Lock offers' })).toBeVisible();
-  await expect(shop.locator('.loadout-row .loadout-name')).toHaveText(['Scatter Tier 1']);
-  await expect(shop.getByRole('button', { name: /^Scatter Tier 1: your last weapon/ })).toBeDisabled();
+  await expect(shop.locator('.loadout-row .loadout-name')).toHaveText(['M870 Tier 1']);
+  await expect(shop.getByRole('button', { name: /^M870 Tier 1: your last weapon/ })).toBeDisabled();
 
   const next = shop.getByRole('button', { name: 'Start Wave 2' });
   if (isMobile) {
@@ -237,7 +239,7 @@ test('sells a weapon at full inventory and starts the next wave without frame sp
   const play = title.getByRole('button', { name: 'Play' });
   if (isMobile) await play.tap(); else await play.click();
 
-  const shop = page.getByRole('dialog', { name: 'Supply Depot' });
+  const shop = page.getByRole('dialog', { name: 'Armory' });
   await expect(shop).toBeVisible({ timeout: 10_000 });
   await expectViewportFit(page, '.shop-panel');
   const rows = shop.locator('.loadout-row');
@@ -247,8 +249,8 @@ test('sells a weapon at full inventory and starts the next wave without frame sp
   const before = Number(await wallet.textContent());
 
   // Selling takes two presses: the first arms the button, the second confirms.
-  const sell = rows.nth(1).getByRole('button', { name: /^Sell .+ for \d+ Scrap$/ });
-  const refund = Number(/for (\d+) Scrap/.exec((await sell.getAttribute('aria-label'))!)![1]);
+  const sell = rows.nth(1).getByRole('button', { name: /^Sell .+ for \d+ Salvage$/ });
+  const refund = Number(/for (\d+) Salvage/.exec((await sell.getAttribute('aria-label'))!)![1]);
   expect(refund).toBeGreaterThan(0);
   if (isMobile) await sell.tap(); else await sell.click();
   const confirm = rows.nth(1).getByRole('button', { name: /^Confirm selling / });

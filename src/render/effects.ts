@@ -1,16 +1,19 @@
-import { WEAPONS } from '../engine/data/weapons';
 import type { FrameEvent, Vec, WeaponId } from '../engine/types';
 
+/** Warm tracer tints per firearm; the riot launcher's less-lethal rounds read cool. */
 const COLORS: Record<WeaponId, string> = {
-  pulse: '#72efff', scatter: '#ffb66c', arc: '#bd8aff',
-  rail: '#ff87ca', cryo: '#a4dcff', coil: '#7df9be',
+  pulse: '#ffd47a', scatter: '#ffb35a', arc: '#ffe39a',
+  rail: '#fff3cf', cryo: '#9fd0ff', coil: '#ffa14d',
 };
 const WHITE = '#fff';
+const SPARK = '#fff1c6';
 const GOLD = '#ffda77';
 const TAU = Math.PI * 2;
 const RECOIL_TIME = 0.11;
 /** Engine enemy ids start at 1, so a negative id is free for the player's hurt flash. */
 export const PLAYER_FLASH_ID = -1;
+/** Persistent floor marks per wave; the oldest is recycled once full. */
+const DECAL_CAPACITY = 360;
 
 interface Timed { life: number; duration: number }
 interface Particle extends Timed, Vec { vx: number; vy: number; size: number; color: string }
@@ -18,6 +21,8 @@ interface DamageNumber extends Timed, Vec { text: string; crit: boolean }
 interface Trace extends Timed, Vec {
   endX: number; endY: number; weapon: WeaponId; bends: number[];
 }
+type DecalKind = 'casing' | 'shell' | 'impact' | 'scuff';
+interface Decal extends Vec { kind: DecalKind; angle: number; size: number }
 
 // Live entries occupy the prefix. Expired slots are swapped out and reused.
 class Pool<T extends Timed> {
@@ -71,8 +76,13 @@ export class Effects {
   private readonly traces = new Pool<Trace>(64, () => ({
     life: 0, duration: 0, x: 0, y: 0, endX: 0, endY: 0, weapon: 'pulse', bends: [0, 0, 0, 0],
   }));
+  // A fixed ring of floor decals; `decalCount` grows to capacity, then `decalHead` overwrites the oldest.
+  private readonly decals: Decal[] = Array.from({ length: DECAL_CAPACITY }, () => ({ x: 0, y: 0, kind: 'casing', angle: 0, size: 0 }));
+  private decalCount = 0;
+  private decalHead = 0;
 
   get flash(): ReadonlySet<number> { return this.flashing; }
+  get decalTotal(): number { return this.decalCount; }
 
   consume(events: readonly FrameEvent[], shake: boolean): void {
     if (!shake) this.clearShake();
@@ -89,18 +99,20 @@ export class Effects {
             label.text = String(Math.round(damage));
             label.crit = crit;
           }
-          this.burst(x, y, crit ? GOLD : WHITE, crit ? 8 : 3, crit ? 135 : 80);
+          this.burst(x, y, crit ? GOLD : SPARK, crit ? 8 : 3, crit ? 135 : 80);
           if (crit) this.impact(shake, 3, 0.09, 0.025);
           break;
         }
         case 'kill': {
           const apex = event.kind === 'apex';
-          this.burst(event.x, event.y, apex ? GOLD : '#ff729c', apex ? 34 : 11, apex ? 240 : 125);
+          this.burst(event.x, event.y, apex ? GOLD : '#8f3a30', apex ? 34 : 11, apex ? 240 : 125);
+          this.decal('scuff', event.x, event.y, apex ? 30 : 14);
           this.impact(shake, apex ? 10 : 2, apex ? 0.25 : 0.065, apex ? 0.085 : 0.015);
           break;
         }
         case 'dash':
-          this.burst(event.x, event.y, COLORS.pulse, 12, 80, -event.heading.x * 145, -event.heading.y * 145);
+          this.burst(event.x, event.y, '#d8cfb8', 12, 80, -event.heading.x * 145, -event.heading.y * 145);
+          this.decal('scuff', event.x, event.y, 10);
           break;
         case 'hurt':
           if (event.damage >= 1) {
@@ -109,19 +121,22 @@ export class Effects {
             this.flashTimes.set(PLAYER_FLASH_ID, 0.12);
           }
           break;
-        case 'fire':
+        case 'fire': {
           this.recoil = 1;
           this.recoilWeapon = event.weapon;
-          if (event.weapon === 'coil') {
-            this.addTrace('coil', event.x, event.y, event.x, event.y, 0.25);
-            this.burst(event.x, event.y, COLORS.coil, 14, 175);
-            this.impact(shake, 2.5, 0.1, 0);
-          } else {
-            this.burst(event.x, event.y, COLORS[event.weapon], 4, 65);
-          }
+          this.burst(event.x, event.y, COLORS[event.weapon], event.weapon === 'coil' || event.weapon === 'scatter' ? 7 : 4, 70);
+          if (event.weapon === 'coil') this.impact(shake, 1.5, 0.06, 0);
+          // Ejected brass lands to the shooter's right, a little behind.
+          const a = Math.random() * TAU;
+          this.decal(event.weapon === 'scatter' ? 'shell' : 'casing', event.x + Math.cos(a) * (12 + Math.random() * 14), event.y + Math.sin(a) * (12 + Math.random() * 14), 1);
           break;
+        }
         case 'beam':
-          this.addTrace(event.weapon, event.from.x, event.from.y, event.to.x, event.to.y, 0.14);
+          this.addTrace(event.weapon, event.from.x, event.from.y, event.to.x, event.to.y, event.weapon === 'coil' ? 0.08 : 0.12);
+          break;
+        case 'impact':
+          this.burst(event.x, event.y, event.hostile ? '#d9c7a8' : SPARK, 3, 60);
+          this.decal('impact', event.x, event.y, event.hostile ? 5 : 4);
           break;
         case 'boss':
           this.impact(shake, 5, 0.18, 0);
@@ -156,6 +171,58 @@ export class Effects {
     } else this.clearShake();
   }
 
+  /** Floor decals under the characters; only those inside `view` are drawn. */
+  drawDecals(ctx: CanvasRenderingContext2D, view: { x0: number; y0: number; x1: number; y1: number }): void {
+    if (!this.decalCount) return;
+    ctx.save();
+    for (let i = 0; i < this.decalCount; i++) {
+      const d = this.decals[i];
+      if (d.x < view.x0 - 40 || d.x > view.x1 + 40 || d.y < view.y0 - 40 || d.y > view.y1 + 40) continue;
+      this.drawDecal(ctx, d);
+    }
+    ctx.restore();
+  }
+
+  private drawDecal(ctx: CanvasRenderingContext2D, d: Decal): void {
+    switch (d.kind) {
+      case 'casing': case 'shell': {
+        const length = d.kind === 'shell' ? 6 : 3.6, width = d.kind === 'shell' ? 2.6 : 1.6;
+        const cos = Math.cos(d.angle) * length / 2, sin = Math.sin(d.angle) * length / 2;
+        ctx.strokeStyle = d.kind === 'shell' ? '#b6322b' : '#c9a24a';
+        ctx.lineWidth = width;
+        ctx.globalAlpha = 0.95;
+        ctx.beginPath();
+        ctx.moveTo(d.x - cos, d.y - sin);
+        ctx.lineTo(d.x + cos, d.y + sin);
+        ctx.stroke();
+        break;
+      }
+      case 'impact':
+        ctx.globalAlpha = 0.55;
+        ctx.fillStyle = '#2b2925';
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, d.size, 0, TAU);
+        ctx.fill();
+        ctx.globalAlpha = 0.35;
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, d.size * 2, 0, TAU);
+        ctx.fill();
+        break;
+      case 'scuff':
+        ctx.globalAlpha = 0.18;
+        ctx.fillStyle = '#3a3428';
+        ctx.beginPath();
+        ctx.ellipse(d.x, d.y, d.size * 1.4, d.size * 0.8, d.angle, 0, TAU);
+        ctx.fill();
+        break;
+    }
+  }
+
+  /** Clears floor decals; called when a wave ends so each wave starts on a clean floor. */
+  clearDecals(): void {
+    this.decalCount = this.decalHead = 0;
+  }
+
   // Draw in world space; the caller applies offset to the camera transform.
   draw(ctx: CanvasRenderingContext2D): void {
     ctx.save();
@@ -174,7 +241,7 @@ export class Effects {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineWidth = 3;
-    ctx.strokeStyle = '#171325';
+    ctx.strokeStyle = '#1d1c18';
     let font = '';
     for (let i = 0; i < this.numbers.count; i++) {
       const n = this.numbers.entries[i];
@@ -203,12 +270,16 @@ export class Effects {
       { type: 'kill', kind: 'apex', x: 0, y: 0 },
       { type: 'dash', x: 0, y: 0, heading: { x: 1, y: 0 } },
       { type: 'hurt', damage: 5 },
+      { type: 'impact', x: 0, y: 0, hostile: true },
+      { type: 'impact', x: 0, y: 0, hostile: false },
       ...weapons.map(weapon => ({ type: 'fire', weapon, x: 0, y: 0 }) as FrameEvent),
       ...weapons.map(weapon => ({ type: 'beam', weapon, from: { x: 0, y: 0 }, to: { x: 40, y: 10 } }) as FrameEvent),
     ];
+    const view = { x0: -100, y0: -100, x1: 100, y1: 100 };
     for (let i = 0; i < 3; i++) {
       this.consume(events, false);
       this.update(1 / 60);
+      this.drawDecals(ctx, view);
       this.draw(ctx);
     }
     this.reset();
@@ -219,8 +290,16 @@ export class Effects {
     this.flashing.clear();
     this.flashTimes.clear();
     this.clearShake();
+    this.clearDecals();
     this.hitStop = 0;
     this.recoil = 0;
+  }
+
+  private decal(kind: DecalKind, x: number, y: number, size: number): void {
+    const d = this.decals[this.decalHead];
+    d.kind = kind; d.x = x; d.y = y; d.size = size; d.angle = Math.random() * TAU;
+    this.decalHead = (this.decalHead + 1) % DECAL_CAPACITY;
+    if (this.decalCount < DECAL_CAPACITY) this.decalCount++;
   }
 
   private clearShake(): void {
@@ -259,42 +338,21 @@ export class Effects {
     trace.y = y;
     trace.endX = endX;
     trace.endY = endY;
-    if (weapon === 'arc') {
-      for (let i = 0; i < trace.bends.length; i++) trace.bends[i] = Math.random() * 2 - 1;
-    }
   }
 
+  /** Hitscan shots (MP5 ricochets, AK-47 bursts) as thin tracers with a hot core. */
   private drawTrace(ctx: CanvasRenderingContext2D, t: Trace, alpha: number): void {
     const fade = t.life / t.duration;
     ctx.beginPath();
-    if (t.weapon === 'coil') {
-      const radius = WEAPONS.coil[1].range * (1 - 0.88 * fade * fade);
-      ctx.arc(t.x, t.y, radius, 0, TAU);
-      ctx.globalAlpha = alpha * fade * 0.16;
-      ctx.fillStyle = COLORS.coil;
-      ctx.fill();
-    } else {
-      const dx = t.endX - t.x;
-      const dy = t.endY - t.y;
-      ctx.moveTo(t.x, t.y);
-      if (t.weapon === 'arc') {
-        const length = Math.hypot(dx, dy) || 1;
-        const width = Math.min(12, length * 0.16);
-        for (let i = 0; i < t.bends.length; i++) {
-          const along = (i + 1) / (t.bends.length + 1);
-          const bend = t.bends[i] * width / length;
-          ctx.lineTo(t.x + dx * along - dy * bend, t.y + dy * along + dx * bend);
-        }
-      }
-      ctx.lineTo(t.endX, t.endY);
-    }
-    ctx.globalAlpha = alpha * fade * 0.65;
-    ctx.strokeStyle = COLORS[t.weapon];
-    ctx.lineWidth = t.weapon === 'rail' ? 9 : 6;
+    ctx.moveTo(t.x, t.y);
+    ctx.lineTo(t.endX, t.endY);
+    ctx.globalAlpha = alpha * fade * 0.55;
+    ctx.strokeStyle = '#2a2620';
+    ctx.lineWidth = 4;
     ctx.stroke();
     ctx.globalAlpha = alpha * fade;
-    ctx.strokeStyle = WHITE;
-    ctx.lineWidth = t.weapon === 'rail' ? 3 : 1.5;
+    ctx.strokeStyle = COLORS[t.weapon];
+    ctx.lineWidth = 2.2;
     ctx.stroke();
   }
 }

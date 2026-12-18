@@ -8,5 +8,5 @@ export const ENEMIES: Record<EnemyId, EnemyDefinition> = {
   spitter: { name: 'Spitter', hp: 25, damage: 11, speed: 93, radius: 13, scrap: 5, xp: 4 },
   charger: { name: 'Charger', hp: 37, damage: 27, speed: 95, radius: 15, scrap: 5, xp: 4 },
   splitter: { name: 'Splitter', hp: 36, damage: 23, speed: 105, radius: 17, scrap: 5, xp: 4 },
-  apex: { name: 'Apex Core', hp: 950, damage: 32, speed: 80, radius: 36, scrap: 25, xp: 20 },
+  apex: { name: 'Juggernaut', hp: 950, damage: 32, speed: 80, radius: 36, scrap: 25, xp: 20 },
 };
