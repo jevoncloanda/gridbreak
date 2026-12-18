@@ -4,7 +4,7 @@ import {
   buyOffer, canSellWeapon, openShop, overchargeCost, overchargeWeapon, priceScale, repairCost, repairHull,
   rerollCost, sellRefund, sellWeapon, WEAPON_LIMIT, weaponPrice,
 } from '../shop';
-import { createGame, FIXED_DT, step } from '../sim';
+import { continueEndless, createGame, FIXED_DT, step } from '../sim';
 import type { Difficulty, GameState, Weapon } from '../types';
 
 const weapon = (kind: Weapon['kind'], tier: Weapon['tier']): Weapon => ({ kind, tier, cooldown: 0 });
@@ -125,6 +125,39 @@ function lateSurplus(difficulty: Difficulty): { surplus: number; shops: number }
   }
   return { surplus, shops };
 }
+
+/**
+ * Endless bot runs through Waves 11-18 so every scenario is exercised end to end. The surplus
+ * is logged, not gated: the < 10% guardrail covers campaign shops (Waves 6-10), and Endless
+ * shops already ran above it before the scenario bonuses existed (about 53% in this sample).
+ */
+it('plays every Endless scenario cleanly and reports the Endless shop surplus', () => {
+  let surplus = 0, shops = 0;
+  const seen = new Set<string>();
+  for (let seed = 1; seed <= 40; seed++) {
+    const s = createGame(seed);
+    let input = { move: { x: 0, y: 0 } };
+    for (let tick = 0; tick < 60 * 600 && s.phase !== 'dead' && s.wave <= 18; tick++) {
+      if (s.phase === 'victory') continueEndless(s);
+      if (s.phase === 'shop') {
+        if (s.wave >= 11) {
+          shops++;
+          const buyout = s.shop.slots.reduce((sum, o) => sum + (o?.price ?? 0), 0) + rerollCost(s);
+          if (s.player.scrap >= buyout) surplus++;
+        }
+        botShop(s);
+      }
+      if (s.waveModifier) seen.add(s.waveModifier);
+      if (tick % 6 === 0) input = botInput(s);
+      step(s, input, FIXED_DT);
+      const p = s.player;
+      if (![p.x, p.y, p.hp, p.scrap].every(Number.isFinite)) throw new Error(`non-finite state on ${s.waveModifier}`);
+    }
+  }
+  console.info(`endless scenarios: ${surplus}/${shops} shops with a buy-out surplus, ${seen.size} scenarios seen`);
+  expect(shops).toBeGreaterThan(10);
+  expect(seen.size).toBe(9);
+}, 30_000);
 
 it.each(['standard', 'hardcore'] as Difficulty[])('keeps late-wave Scrap surpluses rare on %s', difficulty => {
   const { surplus, shops } = lateSurplus(difficulty);

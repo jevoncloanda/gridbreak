@@ -346,9 +346,22 @@ test('opens and closes the Medals drawer and persists Pause SFX and Music slider
     await expect(drawer).toBeHidden();
   }
 
+  // Operator Class: Pointman by default; a new pick persists across reloads.
+  await expect(title.getByRole('radio', { name: /^Pointman/ })).toBeChecked();
+  const breacher = title.getByRole('radio', { name: /^Breacher/ });
+  await breacher.check();
+  await expect(breacher).toBeChecked();
+  await expectZeroVerticalScroll(page);
+  await expectViewportFit(page, '.menu-title');
+  await page.reload();
+  await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
+  await expect(title.getByRole('radio', { name: /^Breacher/ })).toBeChecked();
+
   const play = title.getByRole('button', { name: 'Play', exact: true });
   if (isMobile) await play.tap(); else await play.click();
   await expect(page.locator('[data-hud="wave"]')).toHaveText('Wave 1');
+  // Breacher: 115 max HP shows on the HUD.
+  await expect(page.locator('.meter-hull .meter-value')).toContainText('/ 115');
   if (isMobile) await page.getByRole('button', { name: 'Pause' }).tap();
   else await page.keyboard.press('Escape');
   const pause = page.getByRole('dialog', { name: 'Paused' });
@@ -363,7 +376,7 @@ test('opens and closes the Medals drawer and persists Pause SFX and Music slider
   await music.fill('0');
   await expect(pause.locator('.volume-value')).toHaveText(['30%', '0%']);
   const record = await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? 'null'), saveKey);
-  expect(record).toMatchObject({ sfxVolume: 0.3, musicVolume: 0, badges: [] });
+  expect(record).toMatchObject({ sfxVolume: 0.3, musicVolume: 0, badges: [], operator: 'breacher' });
 });
 
 test('shows a zero-scroll Run Breakdown with kit, seed and replay actions after a run ends', async ({ page, isMobile }) => {
@@ -379,7 +392,11 @@ test('shows a zero-scroll Run Breakdown with kit, seed and replay actions after 
   await expect(breakdown.locator('dt')).toHaveText(['Wave', 'Score', 'Kills', 'Mode', 'Boss defeated', 'Seed']);
   await expect(breakdown.locator('dd').nth(3)).toHaveText('Standard');
   await expect(breakdown.locator('dd').nth(5)).toHaveText('GB7K2M');
-  await expect(over.locator('.kit-weapon')).toHaveCount(8);
+  // One chip per archetype (the 8 test weapons are 6 kinds), each with a damage readout and bar.
+  await expect(over.locator('.kit-weapon')).toHaveCount(6);
+  await expect(over.locator('.kit-weapon .kit-dmg')).toHaveCount(6);
+  for (const text of await over.locator('.kit-dmg').allTextContents()) expect(text).toMatch(/^\d+(\.\d)?[kM]?$/);
+  await expect(over.locator('.kit-weapon .kit-bar')).toHaveCount(6);
   await expect(over.locator('.run-kit .relic-chip')).toHaveCount(3);
   for (const name of ['Play Again', 'Replay Same Seed', 'Copy Seed Link']) await expect(over.getByRole('button', { name, exact: true })).toBeVisible();
   await expectViewportFit(page, '.menu-dead');
@@ -553,6 +570,24 @@ test('composites Dusk and places an off-screen flare chevron inside the right ed
   console.info(`Dusk frame work: worst ${worst.toFixed(1)} ms over 45 frames`);
   expect(worst).toBeLessThan(16);
 });
+
+for (const scenario of ['dusk', 'fog', 'heavy_rain', 'artillery'] as const) {
+  test(`renders the ${scenario} scenario with fire FX inside the frame budget`, async ({ page, isMobile }) => {
+    await page.goto(`./?testWaveDuration=8&testScenario=${scenario}`);
+    await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
+    const play = page.getByRole('button', { name: 'Play', exact: true });
+    if (isMobile) await play.tap(); else await play.click();
+    await expect(page.locator('[data-hud="wave"]')).toHaveText('Wave 1');
+    await expect(page.locator('.hud-twist')).toBeVisible();
+    if (scenario === 'dusk') await expect.poll(() => page.evaluate(() => window.__gridbreakDuskFrames ?? 0)).toBeGreaterThan(5);
+    await page.waitForTimeout(1500);
+    const work = await page.evaluate(() => window.__gridbreakFrameWork!.slice(-60));
+    const worst = Math.max(...work);
+    console.info(`${scenario} frame work: worst ${worst.toFixed(1)} ms over ${work.length} frames`);
+    expect(work.length).toBeGreaterThan(20);
+    expect(worst).toBeLessThan(16);
+  });
+}
 
 test('reloads the production game offline with decoded sprites', async ({ page, context }) => {
   await page.goto('./');

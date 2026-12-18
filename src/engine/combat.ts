@@ -7,7 +7,9 @@ import { BARREL_SURFACE, SHIELD_SURFACE, type Destructible } from './data/struct
 import { curbSurfaceAt, damageProp, lineBlocked, propsInArc, sweepSurface, worldOf, wrapAngle, type SurfaceHit } from './world';
 import { SpatialHash } from './spatial';
 import type { World } from './worldgen';
-import type { Barrel, Body, Enemy, GameState, Projectile, Vec } from './types';
+import type { Barrel, Body, Enemy, GameState, Projectile, Vec, WeaponId } from './types';
+import { CLOSE_RANGE, OPERATORS } from './data/classes';
+import { canSee, limitedVision } from './vision';
 
 export const DODGE_CAP = 0.6;
 export const BARREL_FUSE = 0.18;
@@ -64,13 +66,15 @@ export function pointBlankScale(range: number): number {
  */
 export function hit(
   state: GameState, e: Enemy, damage: number, crit: boolean, slow: number, knockback: number,
-  dx: number, dy: number, bypassShield = false, range = -1,
+  dx: number, dy: number, bypassShield = false, range = -1, source?: WeaponId,
 ): void {
   const elite = e.kind === 'apex' || e.kind === 'brute' || e.kind === 'charger' || e.kind === 'splitter'
     || e.kind === 'shielder' || e.kind === 'suppressor' || Boolean(e.eliteTrait) || Boolean(e.isHvt);
   const apBonus = elite ? (relicBonus(state.player.relics, 'ap_ammo')?.eliteDamage ?? 0) : 0;
   let finalDamage = apBonus > 0 ? damage * (1 + apBonus) : damage;
   if (range >= 0 && state.player.items.includes('point_blank')) finalDamage *= pointBlankScale(range);
+  // Breacher operator: close-quarters punch on direct hits.
+  if (range >= 0 && range <= CLOSE_RANGE) finalDamage *= 1 + OPERATORS[state.operator].closeBonus;
   if ((e.marked ?? 0) > 0) finalDamage *= 1 + (relicBonus(state.player.relics, 'recon_uplink')?.mark ?? 0);
   if (e.kind === 'apex') {
     knockback *= BOSS_KNOCKBACK;
@@ -100,6 +104,8 @@ export function hit(
   }
 
   state.events?.push({ type: 'hit', id: e.id, x: e.x, y: e.y, damage: finalDamage, crit });
+  // Credit only the HP actually removed, so overkill on a dying target doesn't inflate the breakdown.
+  if (source && e.hp > 0) state.damageByWeapon[source] = (state.damageByWeapon[source] ?? 0) + Math.min(e.hp, finalDamage);
   e.hp -= finalDamage;
   e.slow = Math.max(slow, e.slow);
   if (knockback) {
@@ -115,7 +121,7 @@ export function hit(
  * Nearest active enemy in range with a clear line through walls (low cover doesn't
  * block player fire), so auto-aim never empties a magazine into brick.
  */
-function nearest(world: World, grid: SpatialHash<Enemy>, from: Body, range: number, visited?: readonly number[]): Enemy | undefined {
+function nearest(world: World, grid: SpatialHash<Enemy>, from: Body, range: number, visited?: readonly number[], sight?: GameState): Enemy | undefined {
   const candidates = grid.query(from.x, from.y, range, aimCandidates);
   const limit = range * range;
   // Up to four nearest-first attempts; blocked candidates are skipped.
@@ -124,6 +130,8 @@ function nearest(world: World, grid: SpatialHash<Enemy>, from: Body, range: numb
     let best: Enemy | undefined, bestD = limit;
     for (const e of candidates) {
       if (!active(e) || visited?.includes(e.id) || skipped.includes(e)) continue;
+      // Dusk and fog: auto-aim only locks onto enemies the player can see.
+      if (sight && !canSee(sight, e)) continue;
       const d = (e.x - from.x) ** 2 + (e.y - from.y) ** 2;
       if (d < bestD || (d === bestD && (!best || e.id < best.id))) { bestD = d; best = e; }
     }
@@ -153,6 +161,8 @@ const skipped: Enemy[] = [];
 const shotCandidates: Enemy[] = [];
 const surface: SurfaceHit = { time: Infinity };
 const BURST_INTERVAL = 1 / 15;
+/** The current tick's vision-limited state for MP5 ricochets (set at the top of tickCombat). */
+let ricochetSight: GameState | undefined;
 const RIFLE_SPREAD = [0, 0.6, -0.8, 0.9, -0.45] as const;
 
 function fire(state: GameState, slot: number, angle: number, burstOffset = 0): void {
@@ -167,7 +177,7 @@ function fire(state: GameState, slot: number, angle: number, burstOffset = 0): v
     const shot: CombatProjectile = {
       x: p.x, y: p.y, radius: 3, weapon: w.kind,
       velocity: { x: Math.cos(heading) * def.speed, y: Math.sin(heading) * def.speed },
-      damage: def.burn ? damage * 0.5 : damage, life: def.range / def.speed, pierce, slow: def.slow, hostile: false, hit: [],
+      damage: def.burn ? damage * 0.5 : damage, life: def.range * OPERATORS[state.operator].rangeScale / def.speed, pierce, slow: def.slow, hostile: false, hit: [],
       crit: critical, knockback: def.knockback, ricochets: def.ricochets, blast: def.blast,
       originX: p.x, originY: p.y,
     };
@@ -185,21 +195,21 @@ export function spawnThermite(state: GameState, x: number, y: number, radius: nu
     if (oldest < 0 || state.hazards[i].timer < state.hazards[oldest].timer) oldest = i;
   }
   if (count >= MAX_THERMITE && oldest >= 0) state.hazards.splice(oldest, 1);
-  state.hazards.push({ id: state.nextId++, kind: 'thermite', x, y, radius, timer: THERMITE_DURATION, maxTimer: THERMITE_DURATION, damage: dps, clock: 0 });
+  state.hazards.push({ id: state.nextId++, kind: 'thermite', x, y, radius, timer: THERMITE_DURATION, maxTimer: THERMITE_DURATION, damage: dps, clock: 0, source: 'thermite' });
 }
 
 const BURN_TICK = 0.3;
 /** Thermite patches burn enemies standing in them; the fire ignores Riot Shield fronts. */
 function tickThermite(state: GameState, dt: number): void {
   for (const h of state.hazards) {
-    if (h.kind !== 'thermite' || h.timer <= 0) continue;
+    if (h.kind !== 'thermite' || h.timer <= 0 || h.damage <= 0) continue;
     h.clock = (h.clock ?? 0) - dt;
     if (h.clock > 0) continue;
     h.clock += BURN_TICK;
     for (const e of state.enemies) {
       if (!active(e)) continue;
       const dx = e.x - h.x, dy = e.y - h.y;
-      if (dx * dx + dy * dy <= (h.radius + e.radius * 0.5) ** 2) hit(state, e, h.damage * BURN_TICK, false, 0, 0, dx, dy, true);
+      if (dx * dx + dy * dy <= (h.radius + e.radius * 0.5) ** 2) hit(state, e, h.damage * BURN_TICK, false, 0, 0, dx, dy, true, -1, h.source);
     }
   }
 }
@@ -219,11 +229,19 @@ function cleave(state: GameState, world: World, slot: number, angle: number): vo
     if (d > def.meleeRadius + e.radius) continue;
     if (d > p.radius + e.radius && Math.abs(wrapAngle(Math.atan2(dy, dx) - angle)) > def.meleeArc / 2) continue;
     if (lineBlocked(world, p.x, p.y, e.x, e.y)) continue;
-    hit(state, e, damage, critical, 0, def.knockback, dx || Math.cos(angle), dy || Math.sin(angle), true, d);
+    hit(state, e, damage, critical, 0, def.knockback, dx || Math.cos(angle), dy || Math.sin(angle), true, d, 'axe');
   }
   for (const prop of propsInArc(state, p.x, p.y, def.meleeRadius, angle, def.meleeArc, cleaveProps)) {
     const r = prop.rect;
     damageProp(state, prop, Infinity, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, false);
+  }
+  // Breach & Clear loot crates in the arc splinter too.
+  for (const b of state.barrels) {
+    if (!b.crate || b.hp <= 0) continue;
+    const dx = b.x - p.x, dy = b.y - p.y, d = Math.hypot(dx, dy);
+    if (d <= def.meleeRadius + b.radius && (d < p.radius + b.radius || Math.abs(wrapAngle(Math.atan2(dy, dx) - angle)) <= def.meleeArc / 2)) {
+      damageBarrel(state, b, b.hp);
+    }
   }
 }
 
@@ -239,7 +257,7 @@ function tickTurrets(state: GameState, world: World, dt: number, haveTargets: ()
     t.clock -= dt;
     if (t.clock > 0 || !haveTargets()) continue;
     turretEye.x = t.x; turretEye.y = t.y;
-    const target = nearest(world, grid, turretEye, TURRET_RANGE);
+    const target = nearest(world, grid, turretEye, TURRET_RANGE, undefined, limitedVision(state) ? state : undefined);
     if (!target) continue;
     const def = WEAPONS.turret[t.tier];
     t.clock = def.turretRate;
@@ -280,7 +298,7 @@ function finishShot(state: GameState, world: World, shot: CombatProjectile, x: n
     if (!active(e) || shot.hit.includes(e.id)) continue;
     const dx = e.x - x, dy = e.y - y;
     if (dx * dx + dy * dy > (radius + e.radius) ** 2 || lineBlocked(world, x, y, e.x, e.y, false, state)) continue;
-    hit(state, e, shot.damage * 0.35, false, shot.slow, 22, dx, dy, true);
+    hit(state, e, shot.damage * 0.35, false, shot.slow, 22, dx, dy, true, -1, shot.weapon);
   }
 }
 
@@ -303,6 +321,9 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
     return hasTargets;
   }
 
+  const rangeScale = OPERATORS[state.operator].rangeScale;
+  const sight = limitedVision(state) ? state : undefined;
+  ricochetSight = sight;
   for (let slot = 0; slot < p.weapons.length; slot++) {
     const w = p.weapons[slot];
     w.cooldown = Math.max(0, w.cooldown - dt);
@@ -311,7 +332,7 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
     if (w.burst) {
       w.burst.clock -= dt;
       if (w.burst.clock > 1e-12) continue;
-      const target = indexTargets() ? nearest(world, grid, p, def.range) : undefined;
+      const target = indexTargets() ? nearest(world, grid, p, def.range * rangeScale, undefined, sight) : undefined;
       if (target) w.burst.angle = Math.atan2(target.y - p.y, target.x - p.x);
       fire(state, slot, w.burst.angle, w.burst.left === 2 ? -0.65 : 0.65);
       if (--w.burst.left === 0) w.burst = undefined;
@@ -320,7 +341,7 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
     }
     if (w.cooldown > 1e-12 || !indexTargets()) continue;
     if (def.turretLife && state.turrets.some(t => t.slot === slot)) continue;
-    const target = nearest(world, grid, p, def.range);
+    const target = nearest(world, grid, p, def.range * rangeScale, undefined, sight);
     if (!target) continue;
     const haste = Math.max(0.01, p.stats.haste * hasteScale(state));
     w.cooldown = def.cooldown / (def.turretLife ? Math.sqrt(haste) : haste);
@@ -367,7 +388,7 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
         if (!first) break;
         const direct = shot.weapon !== undefined && shot.weapon !== 'turret';
         hit(state, first, shot.damage, shot.crit ?? false, shot.slow, shot.knockback ?? 0, shot.velocity.x, shot.velocity.y,
-          false, direct ? Math.hypot(first.x - p.x, first.y - p.y) : -1);
+          false, direct ? Math.hypot(first.x - p.x, first.y - p.y) : -1, shot.weapon);
         shot.hit.push(first.id);
         if (shot.pierce > 0) { shot.pierce--; continue; }
         const x = shot.x + dx * time, y = shot.y + dy * time;
@@ -427,7 +448,7 @@ function firstBarrel(state: GameState, shot: CombatProjectile, dx: number, dy: n
 
 function redirect(world: World, shot: CombatProjectile, from: Enemy, x: number, y: number): boolean {
   const def = WEAPONS.arc[1];
-  const next = nearest(world, grid, from, def.range, shot.hit);
+  const next = nearest(world, grid, from, def.range, shot.hit, ricochetSight);
   if (!next) return false;
   const dx = next.x - x, dy = next.y - y, length = Math.hypot(dx, dy);
   if (!length) return false;
@@ -453,6 +474,15 @@ function tickBarrels(state: GameState, dt: number): void {
   let kept = 0;
   for (const b of state.barrels) {
     if (b.exploded) continue;
+    if (b.crate && b.hp <= 0) {
+      // Breach & Clear loot crate: splinters into Salvage, no blast.
+      b.exploded = true;
+      state.propsBroken++;
+      const scrap = Math.round(2 + state.wave * 0.25);
+      if (state.gems.length < 192) state.gems.push({ x: b.x, y: b.y, radius: 5, scrap, xp: 1 });
+      state.events?.push({ type: 'impact', x: b.x, y: b.y, hostile: false, surface: 'wood', shattered: true });
+      continue;
+    }
     if (b.hp <= 0) {
       b.fuse -= dt;
       if (b.fuse <= 0) {

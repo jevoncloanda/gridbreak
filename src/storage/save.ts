@@ -1,8 +1,9 @@
 import { isBadgeId, type BadgeId } from '../engine/data/badges';
+import { isOperatorClass } from '../engine/data/classes';
 import { bossMilestoneRank } from '../engine/data/bosses';
 import { DIFFICULTIES, isDifficulty, isStartingWeapon, type StartingWeapon } from '../engine/data/difficulty';
 import { isDateKey } from '../engine/seed';
-import type { Difficulty, GameState } from '../engine/types';
+import type { Difficulty, GameState, OperatorClass } from '../engine/types';
 
 export interface SaveData {
   highScore: number;
@@ -21,6 +22,8 @@ export interface SaveData {
   bestBoss: Record<Difficulty, number>;
   /** Best Daily Challenge wave for one UTC date; a newer date replaces it, so it never grows. */
   dailyBest: DailyBest | null;
+  /** Last chosen Operator Class; older saves read as Pointman. */
+  operator: OperatorClass;
   /** Permanently unlocked milestone medals, in unlock order. */
   badges: BadgeId[];
   /** Bus volumes in [0, 1]; `muted` still silences both. */
@@ -50,7 +53,7 @@ export function defaultSave(): SaveData {
     highScore: 0, bestWave: 0, muted: false, shake: true, runs: 0, victories: 0, kills: 0,
     bestWaveByDifficulty: { standard: 0, hardcore: 0 }, weapon: 'pulse', difficulty: 'standard',
     bestBoss: { standard: 0, hardcore: 0 }, dailyBest: null,
-    badges: [], ...DEFAULT_VOLUMES,
+    badges: [], ...DEFAULT_VOLUMES, operator: 'pointman',
   };
 }
 
@@ -76,6 +79,7 @@ export function parseSave(raw: string | null): SaveData {
   save.bestWave = Math.max(record(value.bestWave), ...difficulties.map(d => save.bestWaveByDifficulty[d]));
   if (isStartingWeapon(value.weapon)) save.weapon = value.weapon;
   if (isDifficulty(value.difficulty)) save.difficulty = value.difficulty;
+  if (isOperatorClass(value.operator)) save.operator = value.operator;
   const bestBoss = value.bestBoss && typeof value.bestBoss === 'object' ? value.bestBoss as Record<string, unknown> : {};
   for (const difficulty of difficulties) save.bestBoss[difficulty] = bossMilestoneRank(record(bestBoss[difficulty]));
   const daily = value.dailyBest && typeof value.dailyBest === 'object' ? value.dailyBest as Record<string, unknown> : null;
