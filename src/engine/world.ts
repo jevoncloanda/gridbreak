@@ -1,8 +1,8 @@
 import { MAX_WEAPON_LIMIT, relicBonus } from './data/relics';
-import type { Rect, TemplateKind } from './data/structures';
+import { COVER_SURFACE, type Destructible, type Rect, type Surface, type TemplateKind } from './data/structures';
 import { rollWaveModifier, rollWaveObjective } from './data/twists';
 import type { Body, Enemy, GameState, PickupKind, RelicId, Tier, Vec } from './types';
-import { CELL, hash4, worldFor, type Cell, type Structure, type World } from './worldgen';
+import { CELL, CURB_WIDTH, hash4, worldFor, type Cell, type Structure, type World } from './worldgen';
 
 /*
  * World queries over the streamed cells: collision with walls (solid) and low cover,
@@ -13,7 +13,7 @@ import { CELL, hash4, worldFor, type Cell, type Structure, type World } from './
  * so a body only ever touches blockers of the cell it stands in.
  */
 
-interface Blocker { rect: Rect; solid: boolean; stamp: number }
+export interface Blocker { rect: Rect; solid: boolean; ballistic: boolean; surface: Surface; prop?: Destructible; stamp: number }
 interface CellIndex { buckets: Blocker[][]; walkable?: Uint8Array }
 
 const BUCKET = 200;
@@ -25,16 +25,22 @@ function indexOf(cell: Cell): CellIndex {
   let idx = index.get(cell);
   if (idx) return idx;
   const buckets: Blocker[][] = Array.from({ length: BUCKETS * BUCKETS }, () => []);
-  const add = (rect: Rect, solid: boolean) => {
-    const b: Blocker = { rect, solid, stamp: 0 };
+  const add = (rect: Rect, solid: boolean, surface: Surface, ballistic = solid, prop?: Destructible) => {
+    const b: Blocker = { rect, solid, ballistic, surface, prop, stamp: 0 };
     const lx0 = rect.x0 - cell.bounds.x0 - REACH, lx1 = rect.x1 - cell.bounds.x0 + REACH;
     const ly0 = rect.y0 - cell.bounds.y0 - REACH, ly1 = rect.y1 - cell.bounds.y0 + REACH;
     for (let r = Math.max(0, Math.floor(ly0 / BUCKET)); r <= Math.min(BUCKETS - 1, Math.floor(ly1 / BUCKET)); r++) {
       for (let c = Math.max(0, Math.floor(lx0 / BUCKET)); c <= Math.min(BUCKETS - 1, Math.floor(lx1 / BUCKET)); c++) buckets[r * BUCKETS + c].push(b);
     }
   };
-  for (const w of cell.walls) add(w, true);
-  for (const c of cell.cover) for (const r of c.rects) add(r, false);
+  for (const w of cell.walls) add(w, true, 'concrete');
+  for (const c of cell.cover) for (let i = 0; i < c.rects.length; i++) {
+    const prop = c.destructibles?.[i];
+    add(c.rects[i], false, COVER_SURFACE[c.kind], Boolean(prop) || c.kind === 'car' || c.kind === 'fence', prop);
+  }
+  for (const s of cell.structures) for (const d of s.doors) {
+    if (d.leaf) add(d.leaf.rect, false, 'wood', true, d.leaf);
+  }
   idx = { buckets };
   index.set(cell, idx);
   return idx;
@@ -64,16 +70,66 @@ export function rectDistance(r: Rect, x: number, y: number, normal?: Vec): numbe
   return Math.max(qx, qy);
 }
 
+export function propHp(state: GameState, prop: Destructible): number {
+  return state.propDamage.get(prop.key)?.hp ?? prop.maxHp;
+}
+
+export function damageProp(state: GameState, prop: Destructible, damage: number, x: number, y: number, hostile = false): void {
+  const record = state.propDamage.get(prop.key);
+  const before = record?.hp ?? prop.maxHp;
+  if (before <= 0) return;
+  const hp = Math.max(0, before - damage);
+  if (record) { record.hp = hp; record.time = state.time; }
+  else state.propDamage.set(prop.key, { hp, time: state.time, prop });
+  if (!hp && prop.kind !== 'door') {
+    const field = fields.get(state);
+    if (field) field.cell = NaN;
+  }
+  state.events?.push({ type: 'impact', surface: 'wood', x, y, hostile, shattered: hp === 0 });
+  if (hp === 0 && prop.kind === 'crate' && state.crateSalvage < 4 && state.gems.length < 192) {
+    const roll = hash4(state.worldSeed, Math.round(prop.rect.x0), Math.round(prop.rect.y0), state.wave);
+    if (roll < 0.25) {
+      const scrap = roll < 0.1 && state.crateSalvage < 3 ? 2 : 1;
+      state.crateSalvage += scrap;
+      state.gems.push({ x: (prop.rect.x0 + prop.rect.x1) / 2, y: (prop.rect.y0 + prop.rect.y1) / 2, radius: 5, scrap, xp: 0 });
+    }
+  }
+}
+
+function present(b: Blocker, state?: GameState): boolean {
+  return !b.prop || (state ? propHp(state, b.prop) > 0 : b.prop.kind !== 'door');
+}
+
+/** The raised lip is a ground surface. It doesn't obstruct bodies or rounds in flight. */
+export function curbSurfaceAt(world: World, x: number, y: number): Surface | undefined {
+  let curb = false;
+  for (const road of world.cellAt(x, y).roads) {
+    if (road.kind !== 'street') continue;
+    const dx = road.bx - road.ax, dy = road.by - road.ay;
+    const t = Math.max(0, Math.min(1, ((x - road.ax) * dx + (y - road.ay) * dy) / (dx * dx + dy * dy)));
+    const d2 = (x - road.ax - t * dx) ** 2 + (y - road.ay - t * dy) ** 2;
+    const half = road.width / 2;
+    if (d2 <= half ** 2) return undefined; // Asphalt covers the curb at junctions.
+    if (d2 <= (half + CURB_WIDTH) ** 2) curb = true;
+  }
+  return curb ? 'concrete' : undefined;
+}
+
 const scratch: Vec = { x: 0, y: 0 };
 
 /** Pushes a body out of walls and cover. Returns whether it moved, with the last normal in `contact`. */
-export function resolveWorld(world: World, body: Body, contact?: Vec): boolean {
+export function resolveWorld(world: World, body: Body, contact?: Vec, state?: GameState, bash = 0): boolean {
   let touched = false;
   for (let pass = 0; pass < 2; pass++) {
     let moved = false;
     for (const b of near(world, body.x, body.y)) {
+      if (!present(b, state)) continue;
       const depth = body.radius - rectDistance(b.rect, body.x, body.y, scratch);
       if (depth <= 0) continue;
+      if (state && bash > 0 && pass === 0 && b.prop?.kind === 'door') {
+        damageProp(state, b.prop, bash, body.x, body.y, body !== state.player);
+        if (propHp(state, b.prop) <= 0) continue;
+      }
       body.x += scratch.x * depth;
       body.y += scratch.y * depth;
       if (contact) { contact.x = scratch.x; contact.y = scratch.y; }
@@ -85,33 +141,65 @@ export function resolveWorld(world: World, body: Body, contact?: Vec): boolean {
 }
 
 /** Whether a circle overlaps a wall (or, with `cover`, low cover too). */
-export function blocked(world: World, x: number, y: number, radius: number, cover: boolean): boolean {
-  for (const b of near(world, x, y)) if ((b.solid || cover) && rectDistance(b.rect, x, y) < radius) return true;
+export function blocked(world: World, x: number, y: number, radius: number, cover: boolean, state?: GameState, ignoreDoors = false): boolean {
+  for (const b of near(world, x, y)) {
+    if (!(b.solid || cover) || (ignoreDoors && b.prop?.kind === 'door') || !present(b, state)) continue;
+    if (rectDistance(b.rect, x, y) < radius) return true;
+  }
   return false;
 }
 
-/** Slab test: does segment a->b cross the rectangle? */
-function segmentHitsRect(ax: number, ay: number, bx: number, by: number, r: Rect): boolean {
-  let t0 = 0, t1 = 1;
-  const dx = bx - ax, dy = by - ay;
-  if (Math.abs(dx) < 1e-9) { if (ax < r.x0 || ax > r.x1) return false; } else {
-    let u0 = (r.x0 - ax) / dx, u1 = (r.x1 - ax) / dx;
-    if (u0 > u1) [u0, u1] = [u1, u0];
-    t0 = Math.max(t0, u0); t1 = Math.min(t1, u1);
-    if (t0 > t1) return false;
+/** First intersection of a segment and a rectangle expanded by pad. */
+function rectTime(ax: number, ay: number, dx: number, dy: number, r: Rect, pad = 0): number {
+  let enter = 0, exit = 1;
+  const x0 = r.x0 - pad, x1 = r.x1 + pad, y0 = r.y0 - pad, y1 = r.y1 + pad;
+  if (dx === 0) {
+    if (ax < x0 || ax > x1) return Infinity;
+  } else {
+    enter = Math.max(enter, ((dx > 0 ? x0 : x1) - ax) / dx);
+    exit = Math.min(exit, ((dx > 0 ? x1 : x0) - ax) / dx);
   }
-  if (Math.abs(dy) < 1e-9) { if (ay < r.y0 || ay > r.y1) return false; } else {
-    let u0 = (r.y0 - ay) / dy, u1 = (r.y1 - ay) / dy;
-    if (u0 > u1) [u0, u1] = [u1, u0];
-    t0 = Math.max(t0, u0); t1 = Math.min(t1, u1);
-    if (t0 > t1) return false;
+  if (dy === 0) {
+    if (ay < y0 || ay > y1) return Infinity;
+  } else {
+    enter = Math.max(enter, ((dy > 0 ? y0 : y1) - ay) / dy);
+    exit = Math.min(exit, ((dy > 0 ? y1 : y0) - ay) / dy);
   }
-  return true;
+  return enter <= exit ? enter : Infinity;
+}
+
+export interface SurfaceHit { time: number; blocker?: Blocker }
+
+/** Sweep the round against the relevant collision buckets without allocating a result. */
+export function sweepSurface(state: GameState, world: World, x: number, y: number, dx: number, dy: number,
+  pad: number, hostile: boolean, out: SurfaceHit): void {
+  out.time = Infinity;
+  out.blocker = undefined;
+  stamp++;
+  const x0 = Math.min(x, x + dx), x1 = Math.max(x, x + dx);
+  const y0 = Math.min(y, y + dy), y1 = Math.max(y, y + dy);
+  for (let cy = Math.floor(y0 / CELL); cy <= Math.floor(y1 / CELL); cy++) for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++) {
+    const cell = world.cell(cx, cy);
+    const { buckets } = indexOf(cell);
+    const ox = cell.bounds.x0, oy = cell.bounds.y0;
+    const c0 = Math.max(0, Math.floor((x0 - ox) / BUCKET)), c1 = Math.min(BUCKETS - 1, Math.floor((x1 - ox) / BUCKET));
+    const r0 = Math.max(0, Math.floor((y0 - oy) / BUCKET)), r1 = Math.min(BUCKETS - 1, Math.floor((y1 - oy) / BUCKET));
+    for (let row = r0; row <= r1; row++) for (let col = c0; col <= c1; col++) {
+      for (const b of buckets[row * BUCKETS + col]) {
+        if (b.stamp === stamp || (!hostile && !b.ballistic) || !present(b, state)) continue;
+        b.stamp = stamp;
+        const t = rectTime(x, y, dx, dy, b.rect, pad);
+        if (t >= out.time) continue;
+        out.time = t;
+        out.blocker = b;
+      }
+    }
+  }
 }
 
 let stamp = 0;
 /** Whether walls (and, with `cover`, low cover) break the line between two points. */
-export function lineBlocked(world: World, ax: number, ay: number, bx: number, by: number, cover = false): boolean {
+export function lineBlocked(world: World, ax: number, ay: number, bx: number, by: number, cover = false, state?: GameState): boolean {
   stamp++;
   const x0 = Math.min(ax, bx), x1 = Math.max(ax, bx), y0 = Math.min(ay, by), y1 = Math.max(ay, by);
   for (let cy = Math.floor(y0 / CELL); cy <= Math.floor(y1 / CELL); cy++) for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++) {
@@ -123,9 +211,9 @@ export function lineBlocked(world: World, ax: number, ay: number, bx: number, by
     const r0 = Math.max(0, Math.floor((y0 - oy) / BUCKET)), r1 = Math.min(BUCKETS - 1, Math.floor((y1 - oy) / BUCKET));
     for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
       for (const b of buckets[r * BUCKETS + c]) {
-        if (b.stamp === stamp || !(b.solid || cover)) continue;
+        if (b.stamp === stamp || !(b.solid || cover || (state && b.prop?.kind === 'door')) || !present(b, state)) continue;
         b.stamp = stamp;
-        if (segmentHitsRect(ax, ay, bx, by, b.rect)) return true;
+        if (rectTime(ax, ay, bx - ax, by - ay, b.rect) !== Infinity) return true;
       }
     }
   }
@@ -179,6 +267,24 @@ function fillWindow(world: World, f: Field): void {
   }
 }
 
+/** Reopen nav cells previously occupied by wooden cover destroyed in this run. */
+function openClearedCover(state: GameState, world: World, f: Field): void {
+  for (const { hp, prop } of state.propDamage.values()) {
+    if (hp > 0 || prop.kind === 'door') continue;
+    const r = prop.rect;
+    const c0 = Math.max(0, Math.floor((r.x0 - NAV_CLEARANCE) / NAV_CELL) - f.ox);
+    const c1 = Math.min(NAV_SIZE - 1, Math.floor((r.x1 + NAV_CLEARANCE) / NAV_CELL) - f.ox);
+    const r0 = Math.max(0, Math.floor((r.y0 - NAV_CLEARANCE) / NAV_CELL) - f.oy);
+    const r1 = Math.min(NAV_SIZE - 1, Math.floor((r.y1 + NAV_CLEARANCE) / NAV_CELL) - f.oy);
+    for (let row = r0; row <= r1; row++) for (let col = c0; col <= c1; col++) {
+      const i = row * NAV_SIZE + col;
+      if (f.walk[i]) continue;
+      const x = (f.ox + col + 0.5) * NAV_CELL, y = (f.oy + row + 0.5) * NAV_CELL;
+      if (!blocked(world, x, y, NAV_CLEARANCE, true, state, true)) f.walk[i] = 1;
+    }
+  }
+}
+
 function bfs(f: Field, origin: number): void {
   const { dist, walk } = f;
   dist.fill(-1);
@@ -217,6 +323,7 @@ function field(state: GameState): Field {
       f.ox = px - NAV_SIZE / 2;
       f.oy = py - NAV_SIZE / 2;
       fillWindow(world, f);
+      openClearedCover(state, world, f);
       let origin = local(f, state.player.x, state.player.y);
       if (origin >= 0 && !f.walk[origin]) origin = nearestWalkable(f, origin);
       bfs(f, origin);
@@ -285,7 +392,7 @@ export function spawnPoint(state: GameState, radius: number, out: Vec): Vec {
   const view = state.view ?? DEFAULT_VIEW;
   const world = worldOf(state);
   const p = state.player;
-  const valid = (x: number, y: number) => !blocked(world, x, y, radius + 4, true) && pathCells(state, x, y) >= 0;
+  const valid = (x: number, y: number) => !blocked(world, x, y, radius + 4, true, state) && pathCells(state, x, y) >= 0;
   for (let attempt = 0; attempt < 16; attempt++) {
     const a = state.rng.next() * Math.PI * 2, cos = Math.cos(a), sin = Math.sin(a);
     const edge = Math.min(view.halfWidth / Math.max(1e-6, Math.abs(cos)), view.halfHeight / Math.max(1e-6, Math.abs(sin)));
@@ -363,6 +470,11 @@ function biasedPickup(kind: TemplateKind, roll: number): PickupKind {
  * around the player's active macro-cell neighborhood. Uses coordinate/wave hashes so combat RNG is unaffected.
  */
 export function spawnWaveFeatures(state: GameState): void {
+  state.propDamage.clear();
+  state.crateSalvage = 0;
+  for (const w of state.player.weapons) w.burst = undefined;
+  // A reset may close a leaf under the player. Move them clear before combat resumes.
+  resolveWorld(worldOf(state), state.player, undefined, state);
   state.pickups.length = 0;
   state.barrels.length = 0;
   state.waveModifier = rollWaveModifier(state.worldSeed, state.wave);

@@ -18,8 +18,20 @@ export type DecorKind =
   | 'medcross' | 'cellbars' | 'caution';
 export interface Room { rect: Rect; floor: FloorKind; name: string }
 /** An opening in a wall line. `axis` is the wall's direction; the gap spans from..to along it at `at`. */
-export interface Door { axis: 'h' | 'v'; at: number; from: number; to: number }
-export interface Cover { kind: CoverKind; rects: Rect[] }
+export interface Door { leaf?: Destructible; axis: 'h' | 'v'; at: number; from: number; to: number }
+export type Surface = 'wood' | 'metal' | 'concrete';
+export const COVER_SURFACE: Record<CoverKind, Surface> = {
+  table: 'wood', crate: 'wood', fence: 'wood', hedge: 'wood', car: 'metal', counter: 'concrete',
+};
+export const BARREL_SURFACE: Surface = 'metal';
+export const SHIELD_SURFACE: Surface = 'metal';
+export interface Destructible {
+  key: string;
+  kind: 'door' | 'crate' | 'table';
+  rect: Rect;
+  maxHp: number;
+}
+export interface Cover { kind: CoverKind; rects: Rect[]; destructibles?: Destructible[] }
 export interface Decor { kind: DecorKind; rect: Rect }
 export interface Tree { x: number; y: number; radius: number; seed: number }
 

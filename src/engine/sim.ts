@@ -34,7 +34,7 @@ export function createGame(seed = 1, waveDurationOverride?: number, setup: RunSe
       heading: { x: 1, y: 0 }, weapons: [{ kind: weapon, tier: 1, cooldown: 0 }], items: [], relics: {},
       scrap: 0, xp: 0, level: 1,
     },
-    enemies: [], projectiles: [], gems: [], pickups: [], barrels: [], hazards: [],
+    enemies: [], projectiles: [], gems: [], pickups: [], barrels: [], hazards: [], propDamage: new Map(), crateSalvage: 0,
     shop: { slots: [], locked: false, rerolls: 0, repairs: 0, overcharges: 0, picks: [], pendingLevels: 0 },
     phase: 'wave', waveDurationOverride, wave: 1, time: 0, spawnClock: 0, nextId: 1, won: false, bossDefeated: false,
     bossSpawned: false, difficulty, kills: 0,
@@ -55,7 +55,7 @@ export function killScrap(state: GameState, kind: EnemyId): number {
 
 /** Keeps a body inside the bounding box, the fence, and out of walls and cover. */
 export function clampBody(state: GameState, b: Body): void {
-  resolveWorld(worldOf(state), b);
+  resolveWorld(worldOf(state), b, undefined, state, b === state.player ? Infinity : 0);
 }
 
 export function direction(x: number, y: number): Vec {
@@ -265,7 +265,7 @@ function tickEnemies(s: GameState, dt: number): void {
       || (e.kind === 'spitter' && dist < 285)
       || (e.kind === 'marksman' && (e.laserTime ?? 0) > 0)
       || (e.kind === 'suppressor' && (e.burstLeft ?? 0) > 0);
-    const sight = ranged && dist < 640 && needSight && !lineBlocked(world, e.x, e.y, p.x, p.y);
+    const sight = ranged && dist < 640 && needSight && !lineBlocked(world, e.x, e.y, p.x, p.y, false, s);
     const aim = dist ? { x: dx / dist, y: dy / dist } : { x: 0, y: 0 };
     let speed = e.speed;
     if (e.rallyTime && e.rallyTime > 0) { speed *= 1.25; e.rallyTime = Math.max(0, e.rallyTime - dt); }
@@ -407,7 +407,7 @@ function tickEnemies(s: GameState, dt: number): void {
     e.x += (dir.x * speed + e.impulse.x) * dt; e.y += (dir.y * speed + e.impulse.y) * dt;
     const decay = Math.max(0, 1 - 8 * dt);
     e.impulse.x *= decay; e.impulse.y *= decay;
-    if (resolveWorld(world, e, contact)) {
+    if (resolveWorld(world, e, contact, s, (e.kind === 'apex' ? 160 : 72) * dt)) {
       const tx = -contact.y, ty = contact.x;
       if (!e.slide) {
         const toward = tx * dir.x + ty * dir.y;

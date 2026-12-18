@@ -1,7 +1,8 @@
 import { SHIELDER_FRONT_MULT } from './data/enemies';
 import { relicBonus } from './data/relics';
 import { WEAPONS } from './data/weapons';
-import { blocked, lineBlocked, worldOf } from './world';
+import { BARREL_SURFACE, SHIELD_SURFACE } from './data/structures';
+import { curbSurfaceAt, damageProp, lineBlocked, sweepSurface, worldOf, type SurfaceHit } from './world';
 import { SpatialHash } from './spatial';
 import type { World } from './worldgen';
 import type { Barrel, Body, Enemy, GameState, Projectile } from './types';
@@ -29,7 +30,7 @@ export function damagePlayer(state: GameState, damage: number, invulnerable = fa
 }
 
 // Only friendly weapon shots need knockback; hostile shots use the base type.
-interface CombatProjectile extends Projectile { knockback?: number; crit?: boolean }
+interface CombatProjectile extends Projectile { knockback?: number; crit?: boolean; ricochets?: number; blast?: number; originX?: number; originY?: number }
 
 function active(e: Enemy): boolean { return e.hp > 0 && e.spawnTime <= 0; }
 
@@ -52,7 +53,7 @@ function hit(
       const dot = ((-dx * px) + (-dy * py)) / (sLen * pLen);
       if (dot > 0.35) {
         finalDamage *= SHIELDER_FRONT_MULT;
-        state.events?.push({ type: 'impact', x: e.x + (px / pLen) * e.radius, y: e.y + (py / pLen) * e.radius, hostile: false });
+        state.events?.push({ type: 'impact', x: e.x + (px / pLen) * e.radius, y: e.y + (py / pLen) * e.radius, hostile: false, surface: SHIELD_SURFACE });
       }
     }
   }
@@ -73,21 +74,21 @@ function hit(
  * Nearest active enemy in range with a clear line through walls (low cover doesn't
  * block player fire), so auto-aim never empties a magazine into brick.
  */
-function nearest(world: World, grid: SpatialHash<Enemy>, from: Body, range: number, visited?: Enemy[]): Enemy | undefined {
-  const candidates = grid.query(from.x, from.y, range);
+function nearest(world: World, grid: SpatialHash<Enemy>, from: Body, range: number, visited?: readonly number[]): Enemy | undefined {
+  const candidates = grid.query(from.x, from.y, range, aimCandidates);
   const limit = range * range;
   // Up to four nearest-first attempts; blocked candidates are skipped.
-  let skipped: Enemy[] | undefined;
+  skipped.length = 0;
   for (let attempt = 0; attempt < 4; attempt++) {
     let best: Enemy | undefined, bestD = limit;
     for (const e of candidates) {
-      if (!active(e) || visited?.includes(e) || skipped?.includes(e)) continue;
+      if (!active(e) || visited?.includes(e.id) || skipped.includes(e)) continue;
       const d = (e.x - from.x) ** 2 + (e.y - from.y) ** 2;
       if (d < bestD || (d === bestD && (!best || e.id < best.id))) { bestD = d; best = e; }
     }
     if (!best) return undefined;
     if (!lineBlocked(world, from.x, from.y, best.x, best.y)) return best;
-    (skipped ??= []).push(best);
+    skipped.push(best);
   }
   return undefined;
 }
@@ -106,6 +107,48 @@ function impact(p: Body, dx: number, dy: number, target: Body): number {
 }
 
 const grid = new SpatialHash<Enemy>();
+const aimCandidates: Enemy[] = [];
+const skipped: Enemy[] = [];
+const shotCandidates: Enemy[] = [];
+const surface: SurfaceHit = { time: Infinity };
+const BURST_INTERVAL = 1 / 15;
+const RIFLE_SPREAD = [0, 0.6, -0.8, 0.9, -0.45] as const;
+
+function fire(state: GameState, slot: number, angle: number, burstOffset = 0): void {
+  const p = state.player, w = p.weapons[slot], def = WEAPONS[w.kind][w.tier];
+  const crit = Math.max(0, Math.min(1, p.stats.crit));
+  const critical = crit > 0 && state.rng.next() < crit;
+  const damage = def.damage * p.stats.damage * (critical ? 2 : 1) / def.burst;
+  const pierce = def.pierce + (relicBonus(p.relics, 'ap_ammo')?.pierce ?? 0);
+  state.events?.push({ type: 'fire', weapon: w.kind, x: p.x, y: p.y, slot, angle });
+  for (let i = 0; i < def.shots; i++) {
+    const heading = angle + (i - (def.shots - 1) / 2 + burstOffset) * def.spread;
+    const shot: CombatProjectile = {
+      x: p.x, y: p.y, radius: 3, weapon: w.kind,
+      velocity: { x: Math.cos(heading) * def.speed, y: Math.sin(heading) * def.speed },
+      damage, life: def.range / def.speed, pierce, slow: def.slow, hostile: false, hit: [],
+      crit: critical, knockback: def.knockback, ricochets: def.ricochets, blast: def.blast,
+      originX: p.x, originY: p.y,
+    };
+    state.projectiles.push(shot);
+  }
+}
+
+function finishShot(state: GameState, world: World, shot: CombatProjectile, x: number, y: number): void {
+  if (shot.weapon === 'rail') {
+    state.events?.push({ type: 'rifle_trace', x: shot.originX ?? shot.x, y: shot.originY ?? shot.y, endX: x, endY: y });
+  }
+  if (!shot.blast) return;
+  const radius = shot.blast;
+  state.events?.push({ type: 'shockwave', x, y, radius });
+  for (const e of state.enemies) {
+    if (!active(e) || shot.hit.includes(e.id)) continue;
+    const dx = e.x - x, dy = e.y - y;
+    if (dx * dx + dy * dy > (radius + e.radius) ** 2 || lineBlocked(world, x, y, e.x, e.y, false, state)) continue;
+    hit(state, e, shot.damage * 0.35, false, shot.slow, 22, dx, dy, true);
+  }
+}
+
 
 /** Fire ready weapons and advance projectiles; movement and cleanup belong to sim. */
 export function tickCombat(state: GameState, dt: number, invulnerable: boolean): void {
@@ -128,90 +171,87 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
   for (let slot = 0; slot < p.weapons.length; slot++) {
     const w = p.weapons[slot];
     w.cooldown = Math.max(0, w.cooldown - dt);
-    if (w.cooldown > 1e-12 || p.hp <= 0 || !indexTargets()) continue;
+    if (p.hp <= 0) continue;
     const def = WEAPONS[w.kind][w.tier];
+    if (w.burst) {
+      w.burst.clock -= dt;
+      if (w.burst.clock > 1e-12) continue;
+      const target = indexTargets() ? nearest(world, grid, p, def.range) : undefined;
+      if (target) w.burst.angle = Math.atan2(target.y - p.y, target.x - p.x);
+      fire(state, slot, w.burst.angle, w.burst.left === 2 ? -0.65 : 0.65);
+      if (--w.burst.left === 0) w.burst = undefined;
+      else w.burst.clock += BURST_INTERVAL;
+      continue;
+    }
+    if (w.cooldown > 1e-12 || !indexTargets()) continue;
     const target = nearest(world, grid, p, def.range);
     if (!target) continue;
     const haste = Math.max(0.01, p.stats.haste * (p.overclockTime > 0 ? 1.25 : 1));
     w.cooldown = def.cooldown / haste;
-    const crit = Math.max(0, Math.min(1, p.stats.crit));
-    const critical = crit > 0 && state.rng.next() < crit;
-    const damage = def.damage * p.stats.damage * (critical ? 2 : 1);
     const dx = target.x - p.x, dy = target.y - p.y;
-    const fireAngle = dx || dy ? Math.atan2(dy, dx) : Math.atan2(p.heading.y, p.heading.x);
-    state.events?.push({ type: 'fire', weapon: w.kind, x: p.x, y: p.y, slot, angle: fireAngle });
-    if (!def.speed) {
-      let from: Body = p;
-      let next: Enemy | undefined = target;
-      const visited: Enemy[] = [];
-      for (let i = 0; next && i <= def.chains; i++) {
-        state.events?.push({ type: 'beam', weapon: w.kind, from: { x: from.x, y: from.y }, to: { x: next.x, y: next.y } });
-        hit(state, next, damage, critical, def.slow, def.knockback, next.x - from.x, next.y - from.y);
-        visited.push(next);
-        from = next;
-        if (i < def.chains) next = nearest(world, grid, from, def.range, visited);
-      }
-      continue;
+    let angle = dx || dy ? Math.atan2(dy, dx) : Math.atan2(p.heading.y, p.heading.x);
+    if (w.kind === 'coil') {
+      const index = w.recoilIndex ?? 0;
+      angle += RIFLE_SPREAD[index] * def.spread;
+      w.recoilIndex = (index + 1) % RIFLE_SPREAD.length;
     }
-    const apPierce = relicBonus(p.relics, 'ap_ammo')?.pierce ?? 0;
-    for (let i = 0; i < def.shots; i++) {
-      const angle = fireAngle + (i - (def.shots - 1) / 2) * def.spread;
-      const shot: CombatProjectile = {
-        x: p.x, y: p.y, radius: 3,
-        velocity: { x: Math.cos(angle) * def.speed, y: Math.sin(angle) * def.speed },
-        damage, life: def.range / def.speed, pierce: def.pierce + apPierce,
-        slow: def.slow, hostile: false, hit: [], crit: critical, knockback: def.knockback,
-      };
-      state.projectiles.push(shot);
-    }
+    if (def.burst > 1) w.burst = { left: def.burst - 1, clock: BURST_INTERVAL, angle };
+    fire(state, slot, angle);
   }
 
   let kept = 0;
-  for (const shot of state.projectiles as CombatProjectile[]) {
+  shots: for (const shot of state.projectiles as CombatProjectile[]) {
     if (shot.life <= 0) continue;
     const travel = Math.min(dt, shot.life);
     const dx = shot.velocity.x * travel, dy = shot.velocity.y * travel;
+    sweepSurface(state, world, shot.x, shot.y, dx, dy, shot.radius * 0.5, shot.hostile, surface);
+    const barrel = firstBarrel(state, shot, dx, dy, surface);
+    const stop = surface.time;
     if (shot.hostile) {
-      if (impact(shot, dx, dy, p) !== Infinity) {
+      if (impact(shot, dx, dy, p) < stop) {
         damagePlayer(state, shot.damage, invulnerable);
         continue;
       }
-      if (hitBarrel(state, shot, dx, dy)) continue;
-    } else {
-      if (hitBarrel(state, shot, dx, dy)) continue;
-      if (indexTargets()) {
-        const candidates = grid.query(shot.x + dx / 2, shot.y + dy / 2,
-          Math.sqrt(dx * dx + dy * dy) / 2 + shot.radius);
-        let spent = false;
-        for (;;) {
-          let first: Enemy | undefined;
-          let time = Infinity;
-          for (const e of candidates) {
-            if (!active(e) || shot.hit.includes(e.id)) continue;
-            const t = impact(shot, dx, dy, e);
-            if (t < time || (t === time && first && e.id < first.id)) {
-              time = t;
-              first = e;
-            }
-          }
-          if (!first) break;
-          hit(state, first, shot.damage, shot.crit ?? false, shot.slow, shot.knockback ?? 0, shot.velocity.x, shot.velocity.y);
-          shot.hit.push(first.id);
-          if (shot.pierce === 0) { spent = true; break; }
-          shot.pierce--;
+    } else if (indexTargets()) {
+      const candidates = grid.query(shot.x + dx / 2, shot.y + dy / 2, Math.hypot(dx, dy) / 2 + shot.radius, shotCandidates);
+      for (;;) {
+        let first: Enemy | undefined;
+        let time = stop;
+        for (const e of candidates) {
+          if (!active(e) || shot.hit.includes(e.id)) continue;
+          const t = impact(shot, dx, dy, e);
+          if (t < time || (t === time && first && e.id < first.id)) { time = t; first = e; }
         }
-        if (spent) continue;
+        if (!first) break;
+        hit(state, first, shot.damage, shot.crit ?? false, shot.slow, shot.knockback ?? 0, shot.velocity.x, shot.velocity.y);
+        shot.hit.push(first.id);
+        if (shot.pierce > 0) { shot.pierce--; continue; }
+        const x = shot.x + dx * time, y = shot.y + dy * time;
+        if (shot.ricochets && redirect(world, shot, first, x, y)) {
+          state.projectiles[kept++] = shot;
+        } else finishShot(state, world, shot, x, y);
+        continue shots;
       }
+    }
+    if (stop !== Infinity) {
+      const x = shot.x + dx * stop, y = shot.y + dy * stop;
+      if (barrel) damageBarrel(state, barrel, shot.damage);
+      else if (surface.blocker?.prop) damageProp(state, surface.blocker.prop, shot.damage, x, y, shot.hostile);
+      else state.events?.push({ type: 'impact', x, y, hostile: shot.hostile, surface: surface.blocker?.surface });
+      finishShot(state, world, shot, x, y);
+      continue;
     }
     shot.x += dx;
     shot.y += dy;
     shot.life -= travel;
-    // Walls and the fence stop every shot; low cover stops enemy fire only.
-    if (blocked(world, shot.x, shot.y, shot.radius * 0.5, shot.hostile)) {
-      state.events?.push({ type: 'impact', x: shot.x - dx * 0.5, y: shot.y - dy * 0.5, hostile: shot.hostile });
-      continue;
-    }
     if (shot.life > 0) state.projectiles[kept++] = shot;
+    else {
+      if (state.events && !shot.blast) {
+        const ground = curbSurfaceAt(world, shot.x, shot.y);
+        if (ground) state.events.push({ type: 'impact', x: shot.x, y: shot.y, hostile: shot.hostile, surface: ground });
+      }
+      finishShot(state, world, shot, shot.x, shot.y);
+    }
   }
   state.projectiles.length = kept;
   tickBarrels(state, dt);
@@ -221,23 +261,37 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
 function damageBarrel(state: GameState, barrel: Barrel, damage: number): void {
   if (barrel.exploded || barrel.hp <= 0) return;
   barrel.hp = Math.max(0, barrel.hp - damage);
-  state.events?.push({ type: 'impact', x: barrel.x, y: barrel.y, hostile: false });
+  state.events?.push({ type: 'impact', x: barrel.x, y: barrel.y, hostile: false, surface: BARREL_SURFACE });
   if (barrel.hp <= 0 && barrel.fuse <= 0) barrel.fuse = BARREL_FUSE;
 }
 
-function hitBarrel(state: GameState, shot: CombatProjectile, dx: number, dy: number): boolean {
-  const barrels = state.barrels;
-  for (let i = 0; i < barrels.length; i++) {
-    const b = barrels[i];
+function firstBarrel(state: GameState, shot: CombatProjectile, dx: number, dy: number, contact: SurfaceHit): Barrel | undefined {
+  let first: Barrel | undefined;
+  for (const b of state.barrels) {
     if (b.exploded || b.hp <= 0) continue;
     const reach = b.radius + shot.radius + Math.abs(dx) + Math.abs(dy);
     if (Math.abs(shot.x - b.x) > reach || Math.abs(shot.y - b.y) > reach) continue;
-    if (impact(shot, dx, dy, b) !== Infinity) {
-      damageBarrel(state, b, shot.damage);
-      return true;
-    }
+    const time = impact(shot, dx, dy, b);
+    if (time >= contact.time) continue;
+    contact.time = time;
+    first = b;
   }
-  return false;
+  return first;
+}
+
+function redirect(world: World, shot: CombatProjectile, from: Enemy, x: number, y: number): boolean {
+  const def = WEAPONS.arc[1];
+  const next = nearest(world, grid, from, def.range, shot.hit);
+  if (!next) return false;
+  const dx = next.x - x, dy = next.y - y, length = Math.hypot(dx, dy);
+  if (!length) return false;
+  shot.x = x;
+  shot.y = y;
+  shot.velocity.x = dx / length * def.speed;
+  shot.velocity.y = dy / length * def.speed;
+  shot.life = def.range / def.speed;
+  shot.ricochets = (shot.ricochets ?? 0) - 1;
+  return true;
 }
 
 export function damageBarrelsInRadius(state: GameState, x: number, y: number, radius: number, damage = 30): void {

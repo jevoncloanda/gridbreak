@@ -62,9 +62,9 @@ function itemStats(item: ItemId): Stat[] {
 
 function weaponStats(kind: WeaponId, tier: Tier): Stat[] {
   const w = WEAPONS[kind][tier];
-  const stats: Stat[] = [{ text: `${w.damage} dmg` }];
+  const stats: Stat[] = [{ text: `${Number((w.damage / w.burst).toFixed(1))} dmg` }];
   if (w.shots > 1) stats.push({ text: `${w.shots} shots` });
-  if (w.chains) stats.push({ text: `${w.chains} chains` });
+  if (w.ricochets) stats.push({ text: `${w.burst}-round burst` });
   if (w.pierce) stats.push({ text: `pierce ${w.pierce}` });
   if (w.slow) stats.push({ text: `slow ${w.slow}s` });
   stats.push({ text: `${w.cooldown}s cd` });

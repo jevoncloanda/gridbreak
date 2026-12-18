@@ -16,11 +16,13 @@ export const PLAYER_FLASH_ID = -1;
 const DECAL_CAPACITY = 360;
 
 interface Timed { life: number; duration: number }
-interface Particle extends Timed, Vec { vx: number; vy: number; size: number; color: string }
+interface Particle extends Timed, Vec { vx: number; vy: number; size: number; color: string; shape: 'square' | 'splinter' | 'spark' | 'dust' }
 interface DamageNumber extends Timed, Vec { text: string; crit: boolean }
 interface Trace extends Timed, Vec {
-  endX: number; endY: number; weapon: WeaponId; bends: number[];
+  endX: number; endY: number;
 }
+interface Shockwave extends Timed, Vec { radius: number }
+interface Casing extends Timed, Vec { vx: number; vy: number; shell: boolean; angle: number }
 type DecalKind = 'casing' | 'shell' | 'impact' | 'scuff';
 interface Decal extends Vec { kind: DecalKind; angle: number; size: number }
 
@@ -72,13 +74,17 @@ export class Effects {
   private shakeTime = 0;
   private shakeStrength = 0;
   private readonly particles = new Pool<Particle>(384, () => ({
-    life: 0, duration: 0, x: 0, y: 0, vx: 0, vy: 0, size: 0, color: WHITE,
+    life: 0, duration: 0, x: 0, y: 0, vx: 0, vy: 0, size: 0, color: WHITE, shape: 'square',
   }));
   private readonly numbers = new Pool<DamageNumber>(96, () => ({
     life: 0, duration: 0, x: 0, y: 0, text: '', crit: false,
   }));
   private readonly traces = new Pool<Trace>(64, () => ({
-    life: 0, duration: 0, x: 0, y: 0, endX: 0, endY: 0, weapon: 'pulse', bends: [0, 0, 0, 0],
+    life: 0, duration: 0, x: 0, y: 0, endX: 0, endY: 0,
+  }));
+  private readonly rings = new Pool<Shockwave>(24, () => ({ life: 0, duration: 0, x: 0, y: 0, radius: 0 }));
+  private readonly casings = new Pool<Casing>(48, () => ({
+    life: 0, duration: 0, x: 0, y: 0, vx: 0, vy: 0, shell: false, angle: 0,
   }));
   // A fixed ring of floor decals; `decalCount` grows to capacity, then `decalHead` overwrites the oldest.
   private readonly decals: Decal[] = Array.from({ length: DECAL_CAPACITY }, () => ({ x: 0, y: 0, kind: 'casing', angle: 0, size: 0 }));
@@ -140,17 +146,24 @@ export class Effects {
           }
           this.burst(event.x, event.y, COLORS[event.weapon], event.weapon === 'coil' || event.weapon === 'scatter' ? 7 : 4, 70);
           if (event.weapon === 'coil') this.impact(shake, 1.5, 0.06, 0);
-          // Ejected brass lands to the shooter's right, a little behind.
-          const a = Math.random() * TAU;
-          this.decal(event.weapon === 'scatter' ? 'shell' : 'casing', event.x + Math.cos(a) * (12 + Math.random() * 14), event.y + Math.sin(a) * (12 + Math.random() * 14), 1);
+          if (event.weapon !== 'cryo') this.eject(event.x, event.y, event.angle ?? 0, event.weapon === 'scatter');
           break;
         }
-        case 'beam':
-          this.addTrace(event.weapon, event.from.x, event.from.y, event.to.x, event.to.y, event.weapon === 'coil' ? 0.08 : 0.12);
+        case 'rifle_trace':
+          this.addTrace(event.x, event.y, event.endX, event.endY);
           break;
+        case 'shockwave': {
+          const ring = this.rings.take(0.24);
+          if (ring) { ring.x = event.x; ring.y = event.y; ring.radius = event.radius; }
+          break;
+        }
         case 'impact':
-          this.burst(event.x, event.y, event.hostile ? '#d9c7a8' : SPARK, 3, 60);
-          this.decal('impact', event.x, event.y, event.hostile ? 5 : 4);
+          if (event.surface === 'metal') this.burst(event.x, event.y, '#ffe887', 7, 165, 0, 0, 'spark');
+          else if (event.surface === 'wood') this.burst(event.x, event.y, '#c7955f', event.shattered ? 23 : 7, event.shattered ? 180 : 92, 0, 0, 'splinter');
+          else {
+            this.burst(event.x, event.y, '#bbbec1', 5, 55, 0, 0, 'dust');
+            this.decal('impact', event.x, event.y, 3);
+          }
           break;
         case 'boss':
           this.impact(shake, 5, 0.18, 0);
@@ -185,6 +198,14 @@ export class Effects {
     this.particles.update(dt);
     this.numbers.update(dt);
     this.traces.update(dt);
+    this.rings.update(dt);
+    for (let i = 0; i < this.casings.count; i++) {
+      const c = this.casings.entries[i];
+      const travel = Math.min(dt, c.life);
+      c.x += c.vx * travel; c.y += c.vy * travel;
+      if (c.life <= dt) this.decal(c.shell ? 'shell' : 'casing', c.x, c.y, 1);
+    }
+    this.casings.update(dt);
     const decay = dt / RECOIL_TIME;
     this.recoil = Math.max(0, this.recoil - decay);
     for (let i = 0; i < 8; i++) {
@@ -258,9 +279,17 @@ export class Effects {
     }
   }
 
+  /** Residual barrel heat supplies a small local light on Dusk waves. */
+  forEachScorch(visit: (x: number, y: number, radius: number) => void): void {
+    for (let i = 0; i < this.decalCount; i++) {
+      const d = this.decals[i];
+      if (d.kind === 'scuff' && d.size === 34) visit(d.x, d.y, 73);
+    }
+  }
+
   /** Clears floor decals; called when a wave ends so each wave starts on a clean floor. */
   clearDecals(): void {
-    this.decalCount = this.decalHead = 0;
+    this.decalCount = this.decalHead = this.casings.count = 0;
   }
 
   // Draw in world space; the caller applies offset to the camera transform.
@@ -270,13 +299,47 @@ export class Effects {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     for (let i = 0; i < this.traces.count; i++) this.drawTrace(ctx, this.traces.entries[i], alpha);
+    for (let i = 0; i < this.rings.count; i++) {
+      const ring = this.rings.entries[i], fade = ring.life / ring.duration;
+      ctx.globalAlpha = fade;
+      ctx.strokeStyle = '#b8e5ff';
+      ctx.lineWidth = 1.5 + fade * 3;
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, ring.radius * (1 - fade * 0.88), 0, TAU);
+      ctx.stroke();
+    }
+    for (let i = 0; i < this.casings.count; i++) {
+      const c = this.casings.entries[i], t = 1 - c.life / c.duration;
+      const x = c.x, y = c.y - 11 * Math.sin(t * Math.PI);
+      const angle = c.angle + t * 5, length = c.shell ? 4 : 2.5;
+      ctx.globalAlpha = 0.95;
+      ctx.strokeStyle = c.shell ? '#bb4034' : '#deb46a';
+      ctx.lineWidth = c.shell ? 2.4 : 1.4;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(angle) * length, y + Math.sin(angle) * length);
+      ctx.stroke();
+    }
     for (let i = 0; i < this.particles.count; i++) {
       const p = this.particles.entries[i];
       const fade = p.life / p.duration;
       ctx.globalAlpha = alpha * fade;
       ctx.fillStyle = p.color;
       const size = p.size * (0.4 + 0.6 * fade);
-      ctx.fillRect(p.x - size / 2, p.y - size / 2, size, size);
+      if (p.shape === 'dust') {
+        ctx.globalAlpha *= 0.54;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * (2.6 - fade), 0, TAU);
+        ctx.fill();
+      } else if (p.shape === 'spark' || p.shape === 'splinter') {
+        const trail = p.shape === 'spark' ? 0.045 : 0.024;
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = p.shape === 'spark' ? 1.2 : size * 0.65;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x - p.vx * trail, p.y - p.vy * trail);
+        ctx.stroke();
+      } else ctx.fillRect(p.x - size / 2, p.y - size / 2, size, size);
     }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -313,7 +376,10 @@ export class Effects {
       { type: 'impact', x: 0, y: 0, hostile: true },
       { type: 'impact', x: 0, y: 0, hostile: false },
       ...weapons.map(weapon => ({ type: 'fire', weapon, x: 0, y: 0 }) as FrameEvent),
-      ...weapons.map(weapon => ({ type: 'beam', weapon, from: { x: 0, y: 0 }, to: { x: 40, y: 10 } }) as FrameEvent),
+      { type: 'rifle_trace', x: 0, y: 0, endX: 40, endY: 10 },
+      { type: 'shockwave', x: 0, y: 0, radius: 78 },
+      { type: 'impact', x: 0, y: 0, hostile: false, surface: 'metal' },
+      { type: 'impact', x: 0, y: 0, hostile: false, surface: 'wood', shattered: true },
     ];
     const view = { x0: -100, y0: -100, x1: 100, y1: 100 };
     for (let i = 0; i < 3; i++) {
@@ -326,7 +392,7 @@ export class Effects {
   }
 
   reset(): void {
-    this.particles.count = this.numbers.count = this.traces.count = 0;
+    this.particles.count = this.numbers.count = this.traces.count = this.rings.count = 0;
     this.flashing.clear();
     this.flashTimes.clear();
     this.clearShake();
@@ -358,7 +424,7 @@ export class Effects {
     }
   }
 
-  private burst(x: number, y: number, color: string, count: number, speed: number, vx = 0, vy = 0): void {
+  private burst(x: number, y: number, color: string, count: number, speed: number, vx = 0, vy = 0, shape: Particle['shape'] = 'square'): void {
     for (let i = 0; i < count; i++) {
       const p = this.particles.take(0.15 + Math.random() * 0.22);
       if (!p) return;
@@ -370,32 +436,38 @@ export class Effects {
       p.vy = vy + Math.sin(angle) * velocity;
       p.size = 2 + Math.random() * 3;
       p.color = color;
+      p.shape = shape;
     }
   }
 
-  private addTrace(weapon: WeaponId, x: number, y: number, endX: number, endY: number, duration: number): void {
-    const trace = this.traces.take(duration);
-    if (!trace) return;
-    trace.weapon = weapon;
-    trace.x = x;
-    trace.y = y;
-    trace.endX = endX;
-    trace.endY = endY;
+  private eject(x: number, y: number, aim: number, shell: boolean): void {
+    const c = this.casings.take(shell ? 0.28 : 0.19);
+    if (!c) return;
+    const a = aim + Math.PI * (0.57 + Math.random() * 0.12);
+    const speed = shell ? 125 : 85;
+    c.x = x + 9 * Math.cos(aim); c.y = y + 9 * Math.sin(aim);
+    c.vx = Math.cos(a) * speed; c.vy = Math.sin(a) * speed;
+    c.shell = shell; c.angle = a;
   }
 
-  /** Hitscan shots (MP5 ricochets, AK-47 bursts) as thin tracers with a hot core. */
+  private addTrace(x: number, y: number, endX: number, endY: number): void {
+    const trace = this.traces.take(0.22);
+    if (!trace) return;
+    trace.x = x; trace.y = y; trace.endX = endX; trace.endY = endY;
+  }
+
   private drawTrace(ctx: CanvasRenderingContext2D, t: Trace, alpha: number): void {
     const fade = t.life / t.duration;
     ctx.beginPath();
     ctx.moveTo(t.x, t.y);
     ctx.lineTo(t.endX, t.endY);
-    ctx.globalAlpha = alpha * fade * 0.55;
-    ctx.strokeStyle = '#2a2620';
-    ctx.lineWidth = 4;
+    ctx.globalAlpha = alpha * fade * 0.4;
+    ctx.strokeStyle = '#cdd8df';
+    ctx.lineWidth = 4.5 - 2 * fade;
     ctx.stroke();
-    ctx.globalAlpha = alpha * fade;
-    ctx.strokeStyle = COLORS[t.weapon];
-    ctx.lineWidth = 2.2;
+    ctx.globalAlpha = alpha * fade * fade * 0.9;
+    ctx.strokeStyle = '#fff2c7';
+    ctx.lineWidth = 1.2;
     ctx.stroke();
   }
 }

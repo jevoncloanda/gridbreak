@@ -4,7 +4,7 @@ import { WEAPONS } from '../data/weapons';
 import { worldFor } from '../worldgen';
 import { createGame } from '../sim';
 const { x: X, y: Y } = worldFor(1).start;
-import type { Enemy, Projectile } from '../types';
+import type { Enemy, Projectile, WeaponId } from '../types';
 
 function enemy(id: number, offset: number): Enemy {
   return { id, kind: 'swarmer', x: X + offset, y: Y, radius: 10, hp: 1000,
@@ -89,13 +89,72 @@ it('aims at the nearest active enemy, scales crit damage and resets haste-adjust
   expect(s.player.weapons[0].cooldown).toBeCloseTo(def.cooldown / 2);
 });
 
-it('chains to distinct targets, including targets outside player range', () => {
+it.each(Object.keys(WEAPONS) as WeaponId[])('%s fires physical rounds that damage targets', kind => {
+  const s = createGame();
+  s.player.weapons = [{ kind, tier: 1, cooldown: 0 }];
+  s.player.stats.crit = 0;
+  s.events = [];
+  s.enemies.push(enemy(1, 48));
+  tickCombat(s, 1 / 60, false);
+  expect(s.projectiles.every(shot => shot.weapon === kind && shot.velocity.x > 0)).toBe(true);
+  expect(s.events.some(event => event.type === 'fire' && event.weapon === kind)).toBe(true);
+  for (let i = 0; i < 18; i++) tickCombat(s, 1 / 60, false);
+  expect(s.enemies[0].hp).toBeLessThan(1000);
+  expect(s.enemies[0].impulse.x).toBeGreaterThan(0);
+});
+
+it('fires a three-round MP5 burst on separate ticks and ricochets to distinct targets', () => {
   const s = createGame();
   s.player.weapons = [{ kind: 'arc', tier: 1, cooldown: 0 }];
   s.player.stats.crit = 0;
-  const def = WEAPONS.arc[1];
-  for (let i = 0; i < def.chains + 2; i++) s.enemies.unshift(enemy(i + 1, def.range * 0.75 * (i + 1)));
-  tickCombat(s, 1 / 60, false);
-  expect(s.enemies.map(e => e.hp)).toEqual([1000, ...Array(def.chains + 1).fill(1000 - def.damage)]);
-  expect(s.projectiles).toHaveLength(0);
+  s.events = [];
+  const primary = enemy(1, 60), second = enemy(2, 160), third = enemy(3, 280);
+  s.enemies.push(primary, second, third);
+  const fireTicks: number[] = [];
+  for (let i = 0; i < 40; i++) {
+    s.events.length = 0;
+    tickCombat(s, 1 / 60, false);
+    if (s.events.some(event => event.type === 'fire')) fireTicks.push(i);
+  }
+  expect(fireTicks).toEqual([0, 4, 8]);
+  for (const target of s.enemies) expect(target.hp).toBeCloseTo(1000 - WEAPONS.arc[1].damage);
+});
+
+it('suppresses nearby targets without hitting the direct target twice', () => {
+  const s = createGame();
+  s.player.weapons = [{ kind: 'cryo', tier: 1, cooldown: 0 }];
+  s.player.stats.crit = 0;
+  s.events = [];
+  const primary = enemy(1, 68), nearby = enemy(2, 75), outside = enemy(3, 160);
+  nearby.y += 55;
+  s.enemies.push(primary, nearby, outside);
+  for (let i = 0; i < 20; i++) tickCombat(s, 1 / 60, false);
+  expect(primary.hp).toBe(992);
+  expect(nearby.hp).toBeCloseTo(1000 - 8 * 0.35);
+  expect(nearby.slow).toBe(WEAPONS.cryo[1].slow);
+  expect(outside.hp).toBe(1000);
+  expect(s.events.some(event => event.type === 'shockwave')).toBe(true);
+});
+
+it('pierces multiple targets with a Tier 2 AK-47 and an M24', () => {
+  for (const kind of ['coil', 'rail'] as const) {
+    const s = createGame();
+    s.player.weapons = [{ kind, tier: 2, cooldown: 0 }];
+    s.player.stats.crit = 0;
+    s.enemies.push(enemy(1, 60), enemy(2, 99));
+    tickCombat(s, 0.1, false);
+    for (const target of s.enemies) expect(target.hp).toBeCloseTo(1000 - WEAPONS[kind][2].damage);
+  }
+});
+
+it('tags a directional Riot Shielder impact as metal', () => {
+  const s = createGame();
+  s.player.weapons = [];
+  s.events = [];
+  const guard = enemy(1, 50);
+  guard.kind = 'shielder';
+  s.enemies.push(guard);
+  s.projectiles.push(projectile());
+  tickCombat(s, 0.1, false);
+  expect(s.events).toContainEqual(expect.objectContaining({ type: 'impact', surface: 'metal' }));
 });

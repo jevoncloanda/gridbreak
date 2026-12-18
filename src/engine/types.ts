@@ -1,10 +1,11 @@
+import type { Destructible, Surface } from './data/structures';
 import type { Random } from './rng';
 export interface Vec { x: number; y: number }
 export interface Body extends Vec { radius: number }
 export interface Stats { maxHp: number; speed: number; armor: number; dodge: number; crit: number; damage: number; haste: number; regen: number }
 export type WeaponId = 'pulse' | 'scatter' | 'arc' | 'rail' | 'cryo' | 'coil';
 export type Tier = 1 | 2 | 3 | 4;
-export interface Weapon { kind: WeaponId; tier: Tier; cooldown: number }
+export interface Weapon { kind: WeaponId; tier: Tier; cooldown: number; burst?: { left: number; clock: number; angle: number }; recoilIndex?: number }
 export type RelicId = 'sling' | 'kevlar_rig' | 'reflex_chip' | 'salvage_scanner' | 'ap_ammo' | 'auto_injector';
 export type BossArchetype = 'juggernaut' | 'breacher' | 'mortar_chief' | 'packmaster' | 'twin_enforcers';
 export type BossModifier = 'armored' | 'hasted' | 'incendiary' | 'reinforced';
@@ -30,7 +31,7 @@ export interface Enemy extends Body {
   /** Optional Wave 12+ Elite trait or HVT mini-objective marker. */
   eliteTrait?: EliteTrait; isHvt?: boolean;
 }
-export interface Projectile extends Body { velocity: Vec; damage: number; life: number; pierce: number; slow: number; hostile: boolean; hit: number[] }
+export interface Projectile extends Body { velocity: Vec; damage: number; life: number; pierce: number; slow: number; hostile: boolean; hit: number[]; weapon?: WeaponId }
 export interface Gem extends Body { scrap: number; xp: number }
 export type PickupKind = 'medkit' | 'overclock' | 'salvage_cache' | 'supply_crate' | 'relic';
 export interface Pickup extends Body { id: number; kind: PickupKind; relic?: RelicId; tier?: Tier }
@@ -44,6 +45,7 @@ export type Difficulty = 'standard' | 'hardcore';
 export interface GameState {
   rng: Random; /** Seeds the procedural world; equal to the run seed. */ worldSeed: number;
   player: Player; enemies: Enemy[]; projectiles: Projectile[]; gems: Gem[]; pickups: Pickup[]; barrels: Barrel[]; hazards: Hazard[];
+  propDamage: Map<string, { hp: number; time: number; prop: Destructible }>; crateSalvage: number;
   shop: Shop; phase: RunPhase; waveDurationOverride?: number; events?: FrameEvent[];
   wave: number; time: number; spawnClock: number; nextId: number; won: boolean; bossDefeated: boolean; bossSpawned?: boolean;
   waveModifier?: WaveModifier; objective?: WaveObjective;
@@ -60,8 +62,9 @@ export type FrameEvent =
   | { type: 'dash'; x: number; y: number; heading: Vec }
   | { type: 'hurt'; damage: number }
   | { type: 'fire'; weapon: WeaponId; x: number; y: number; slot?: number; angle?: number }
-  | { type: 'beam'; weapon: WeaponId; from: Vec; to: Vec }
-  | { type: 'impact'; x: number; y: number; hostile: boolean }
+  | { type: 'impact'; x: number; y: number; hostile: boolean; surface?: Surface; shattered?: boolean }
+  | { type: 'shockwave'; x: number; y: number; radius: number }
+  | { type: 'rifle_trace'; x: number; y: number; endX: number; endY: number }
   | { type: 'pickup'; kind: PickupKind; x: number; y: number; text: string; tier?: Tier }
   | { type: 'barrel_boom'; x: number; y: number; radius: number }
   | { type: 'scrap' | 'level' | 'boss' };

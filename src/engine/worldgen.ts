@@ -23,6 +23,7 @@ export const CELL_INSET = 110;
 const NODE_JITTER = 420;
 export const STREET_WIDTH = 200;
 export const PATH_WIDTH = 110;
+export const CURB_WIDTH = 6;
 /** Clear radius around the player start in which no site may sit. */
 export const START_CLEARANCE = 340;
 /** Generated cells kept per world; older ones are dropped and regenerated on demand. */
@@ -50,6 +51,7 @@ export interface Cell {
   walls: Rect[];
   cover: Cover[];
   trees: Tree[];
+  roads: Road[];
 }
 
 /** Integer hash in [0, 1) of up to four integers. */
@@ -87,6 +89,10 @@ export function rectGap(a: Rect, b: Rect): number {
   return Math.hypot(dx, dy);
 }
 
+function destructible(kind: 'door' | 'crate' | 'table', rect: Rect, maxHp: number) {
+  return { key: `${kind}:${rect.x0}:${rect.y0}`, kind, rect, maxHp };
+}
+
 function build(t: Template, o: Orientation, ox: number, oy: number): Structure {
   const box = (b: readonly [number, number, number, number]) => orientRect(t, o, ox, oy, b);
   const walls: Rect[] = [], doors: Door[] = [];
@@ -115,6 +121,17 @@ function build(t: Template, o: Orientation, ox: number, oy: number): Structure {
     segment(start, line.to);
   }
   const [w, h] = orientedSize(t, o);
+  const interior = doors.find(d => d.axis === 'h'
+    ? d.at > oy && d.at < oy + h
+    : d.at > ox && d.at < ox + w);
+  // One leaf per multi-room building. Keep exterior access open.
+  if (interior) {
+    const { axis, from, to, at } = interior;
+    const rect = axis === 'h'
+      ? { x0: from, x1: to, y0: at - 6, y1: at + 6 }
+      : { x0: at - 6, x1: at + 6, y0: from, y1: to };
+    interior.leaf = destructible('door', rect, 35);
+  }
   const pad = t.walls.length ? half : 0;
   return {
     kind: t.kind, name: t.name, landmarkLabel: t.landmarkLabel ?? (t.rooms.length ? t.name.toUpperCase() : undefined),
@@ -122,7 +139,13 @@ function build(t: Template, o: Orientation, ox: number, oy: number): Structure {
     bounds: { x0: ox - pad, y0: oy - pad, x1: ox + w + pad, y1: oy + h + pad },
     walls, doors,
     rooms: t.rooms.map(r => ({ rect: box(r.box), floor: r.floor, name: r.name })),
-    cover: t.cover.map(c => ({ kind: c.kind, rects: c.boxes.map(box) })),
+    cover: t.cover.map(c => {
+      const rects = c.boxes.map(box);
+      const kind = c.kind;
+      const destructibles = t.rooms.length && (kind === 'crate' || kind === 'table')
+        ? rects.map(rect => destructible(kind, rect, 45)) : undefined;
+      return { kind, rects, destructibles };
+    }),
     decor: t.decor.map(d => ({ kind: d.kind, rect: box(d.box) })),
   };
 }
@@ -279,7 +302,7 @@ export class World {
       trees.push({ x, y, radius, seed: Math.floor(rand() * 1e9) });
     }
     return {
-      cx, cy, bounds, structures, trees,
+      cx, cy, bounds, structures, trees, roads,
       walls: structures.flatMap(s => s.walls),
       cover: structures.flatMap(s => s.cover),
     };
