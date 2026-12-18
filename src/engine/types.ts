@@ -7,11 +7,11 @@ export type Tier = 1 | 2 | 3 | 4;
 export interface Weapon { kind: WeaponId; tier: Tier; cooldown: number }
 export interface Player extends Body { hp: number; stats: Stats; dashTime: number; dashCooldown: number; heading: Vec; weapons: Weapon[]; scrap: number; xp: number; level: number }
 export type EnemyId = 'swarmer' | 'brute' | 'spitter' | 'charger' | 'splitter' | 'apex';
-export interface Enemy extends Body { id: number; kind: EnemyId; hp: number; damage: number; speed: number; spawnTime: number; slow: number; impulse: Vec; actionTime: number; chargeTell: number; chargeTime: number; chargeHeading: Vec }
+export interface Enemy extends Body { id: number; kind: EnemyId; hp: number; damage: number; speed: number; spawnTime: number; slow: number; impulse: Vec; actionTime: number; chargeTell: number; chargeTime: number; chargeHeading: Vec; /** Committed slide direction (-1 or 1) while pressed against cover; 0 when free. */ slide?: number }
 export interface Projectile extends Body { velocity: Vec; damage: number; life: number; pierce: number; slow: number; hostile: boolean; hit: number[] }
 export interface Gem extends Body { scrap: number; xp: number }
 export type Offer = { kind: 'weapon'; weapon: WeaponId; tier: Tier; price: number } | { kind: 'item'; item: ItemId; price: number };
-export interface Shop { slots: (Offer | null)[]; locked: boolean; rerolls: number; picks: ItemId[]; pendingLevels: number }
+export interface Shop { slots: (Offer | null)[]; locked: boolean; rerolls: number; repairs: number; overcharges: number; picks: ItemId[]; pendingLevels: number }
 export interface InputSnapshot { move: Vec; dash?: boolean }
 export type RunPhase = 'wave' | 'shop' | 'victory' | 'dead';
 export type Difficulty = 'standard' | 'hardcore';

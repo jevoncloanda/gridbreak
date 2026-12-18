@@ -52,16 +52,6 @@ export const WEAPON_POSE: Record<WeaponId, Pose> = {
   pulse: 'gun', arc: 'gun', scatter: 'machine', cryo: 'machine', rail: 'silencer', coil: 'hold',
 };
 
-const GUNS = ['gun', 'machine', 'silencer'] as const;
-type Gun = typeof GUNS[number];
-
-/** Shop thumbnails reuse the pack's three gun sprites; Coil has no gun, so the UI draws its own glyph. */
-export const WEAPON_ICON: Record<WeaponId, string | null> = {
-  pulse: assetUrl('weapon_gun.png'), arc: assetUrl('weapon_gun.png'),
-  scatter: assetUrl('weapon_machine.png'), cryo: assetUrl('weapon_machine.png'),
-  rail: assetUrl('weapon_silencer.png'), coil: null,
-};
-
 export const SCRAP_ICON = assetUrl('Tiles/tile_290.png');
 
 const ENEMY_SPRITES: Record<EnemyId, [Character, Pose | 'stand']> = {
@@ -87,7 +77,6 @@ export const TILES = {
 type TileGroup = keyof typeof TILES;
 
 export interface Assets {
-  readonly weapons: Record<Gun, Sprite | null>;
   readonly player: Record<Pose, Sprite | null>;
   readonly enemies: Record<EnemyId, Sprite | null>;
   readonly tiles: Record<TileGroup, Sprite[]>;
@@ -102,7 +91,11 @@ function loadImage(url: string): Promise<HTMLImageElement | null> {
   return new Promise(resolve => {
     const image = new Image();
     image.decoding = 'async';
-    image.onload = () => resolve(image.naturalWidth > 0 ? image : null);
+    image.onload = () => {
+      if (!(image.naturalWidth > 0)) { resolve(null); return; }
+      // Force the decode now so the first in-wave drawImage of this sprite doesn't pay for it.
+      image.decode().then(() => resolve(image), () => resolve(image));
+    };
     image.onerror = () => resolve(null);
     image.src = url;
   });
@@ -173,7 +166,6 @@ let pending: Promise<Assets> | undefined;
 const PLAYER_POSES: Pose[] = ['gun', 'machine', 'silencer', 'hold'];
 const characterPath = (who: Character, pose: Pose | 'stand') => `${CHARACTERS[who].folder}/${CHARACTERS[who].file}_${pose}.png`;
 const tilePath = (id: number) => `Tiles/tile_${String(id).padStart(2, '0')}.png`;
-const gunPath = (gun: Gun) => `weapon_${gun}.png`;
 
 /**
  * Every pack file the game requests, relative to `public/assets/pack/`. This is the
@@ -184,7 +176,6 @@ export function assetFiles(): string[] {
     ...PLAYER_POSES.map(pose => characterPath('soldier', pose)),
     ...Object.values(ENEMY_SPRITES).map(([who, pose]) => characterPath(who, pose)),
     ...Object.values(TILES).flatMap(ids => ids.map(tilePath)),
-    ...GUNS.map(gunPath),
   ];
 }
 
@@ -204,15 +195,12 @@ export function loadAssets(): Promise<Assets> {
     const poses = PLAYER_POSES;
     const enemyIds = Object.keys(ENEMY_SPRITES) as EnemyId[];
     const groups = Object.keys(TILES) as TileGroup[];
-    const [playerSprites, enemySprites, tileSprites, weaponSprites] = await Promise.all([
+    const [playerSprites, enemySprites, tileSprites] = await Promise.all([
       Promise.all(poses.map(pose => loadCharacter('soldier', pose))),
       Promise.all(enemyIds.map(id => loadCharacter(...ENEMY_SPRITES[id]))),
       Promise.all(groups.map(group => Promise.all(TILES[group].map(id => loadTrimmed(tilePath(id)))))),
-      // The shop shows these as <img> thumbnails; preloading keeps them in the memory cache.
-      Promise.all(GUNS.map(gun => loadTrimmed(gunPath(gun)))),
     ]);
     return {
-      weapons: Object.fromEntries(GUNS.map((gun, i) => [gun, weaponSprites[i]])) as Record<Gun, Sprite | null>,
       player: Object.fromEntries(poses.map((pose, i) => [pose, playerSprites[i]])) as Record<Pose, Sprite | null>,
       enemies: Object.fromEntries(enemyIds.map((id, i) => [id, enemySprites[i]])) as Record<EnemyId, Sprite | null>,
       tiles: Object.fromEntries(groups.map((group, i) =>

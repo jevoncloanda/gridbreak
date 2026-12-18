@@ -14,7 +14,9 @@ A top-down arena survivor for desktop and mobile browsers. Survive ten waves, sp
 | Supply Depot: reroll | R | Tap Reroll |
 | Supply Depot: start next wave | Enter | Tap Start Wave |
 
-On the title screen, pick a starting weapon (Pulse Pistol, Scattergun, Arc Blade or Rail Lance) and a difficulty. Hardcore gives enemies 35% more HP, spawns them 20% more often, and pays about 20% more Scrap per kill. Lifetime runs, victories, kills and the best wave per difficulty are saved in `localStorage`.
+On the title screen, pick a starting weapon (Pulse Pistol, Scattergun, Arc Blade or Rail Lance) and a difficulty. Hardcore gives enemies 35% more HP and spawns them 20% more often, which also brings about 20% more Scrap per wave. Lifetime runs, victories, kills and the best wave per difficulty are saved in `localStorage`.
+
+In the Supply Depot you can also sell an equipped weapon (press Sell, then Confirm sell) for a fixed refund, overcharge a weapon up one tier, and repair 35% of your hull. Prices rise each wave. Cover blocks and pillars stop enemy shots, while your own shots pass over them.
 
 ## Development
 

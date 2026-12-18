@@ -223,13 +223,13 @@ button.primary:not(:disabled):hover { background: #b2ecff; }
 .choice-art {
   display: grid;
   place-items: center;
-  height: 2.6rem;
+  height: 3rem;
   border-radius: .35rem;
   background: radial-gradient(circle at 50% 60%, color-mix(in srgb, var(--weapon) 30%, transparent), transparent 70%), #0a111d;
   color: var(--weapon);
 }
-.choice-art img { height: 1.5rem; width: auto; max-width: 80%; filter: drop-shadow(0 .2rem .15rem #000b); }
-.choice-art svg { width: 1.6rem; height: 1.6rem; }
+.choice-art svg { width: 100%; height: 100%; }
+.choice-art .gun-svg { width: 86%; height: 2.3rem; }
 .choice-text { display: grid; gap: .1rem; min-width: 0; }
 .choice-name { font-weight: 800; font-size: .92rem; line-height: 1.2; }
 .choice-role { color: var(--soft); font-size: .76rem; line-height: 1.3; }
@@ -317,7 +317,6 @@ button:disabled .keycap { opacity: .35; }
     radial-gradient(circle at 50% 58%, color-mix(in srgb, var(--weapon, var(--tier, #333)) 30%, transparent), transparent 68%),
     #0a111d;
 }
-.weapon-sprite { width: auto; height: 2.2rem; max-width: 80%; object-fit: contain; filter: drop-shadow(0 .25rem .2rem #000b); }
 .weapon-glyph {
   position: absolute;
   right: .4rem;
@@ -332,8 +331,6 @@ button:disabled .keycap { opacity: .35; }
   color: var(--weapon);
 }
 .weapon-glyph svg { width: 1rem; height: 1rem; }
-.weapon-glyph.is-hero { position: static; width: 3.4rem; height: 3.4rem; border: 0; background: none; }
-.weapon-glyph.is-hero svg { width: 100%; height: 100%; }
 .item-glyph { width: 3rem; height: 3rem; color: #e3ecf8; filter: drop-shadow(0 .2rem .25rem #000a); }
 .item-glyph svg { width: 100%; height: 100%; }
 .tier-badge, .merge-badge {
@@ -372,25 +369,50 @@ button:disabled .keycap { opacity: .35; }
 .is-sold .card-art { background: none; border-style: dashed; }
 .ghost { margin-top: .6rem; background: transparent; }
 
-.inventory { display: flex; flex-wrap: wrap; gap: .45rem; }
-.inv-chip {
-  display: inline-flex;
+/* Loadout rows: sell and overcharge each equipped weapon. */
+.loadout-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; }
+.loadout-row, .service-card {
+  display: grid;
+  grid-template-columns: 4.6rem minmax(0, 1fr) auto;
   align-items: center;
-  gap: .4rem;
-  padding: .3rem .6rem;
-  border: 1px solid color-mix(in srgb, var(--tier) 60%, transparent);
-  border-radius: .45rem;
-  background: color-mix(in srgb, var(--tier) 8%, var(--raised));
-  font-size: .88rem;
-  font-weight: 650;
+  gap: .6rem;
+  min-width: 0;
+  padding: .4rem .5rem;
+  border: 1px solid color-mix(in srgb, var(--tier, var(--line)) 55%, transparent);
+  border-radius: .55rem;
+  background: color-mix(in srgb, var(--tier, var(--line)) 7%, var(--raised));
 }
-.inv-glyph { width: 1.05rem; height: 1.05rem; color: var(--weapon); }
-.inv-glyph svg { width: 100%; height: 100%; }
-.inv-tier { color: var(--tier); font-size: .7rem; font-weight: 850; letter-spacing: .07em; text-transform: uppercase; }
+.loadout-gun { display: block; height: 2.3rem; color: var(--weapon); }
+.loadout-text, .service-text { display: grid; min-width: 0; line-height: 1.25; }
+.loadout-name { font-weight: 800; font-size: .9rem; }
+.loadout-role { color: var(--soft); font-size: .74rem; }
+.loadout-actions { display: flex; gap: .35rem; }
+.loadout-actions button, .service-card button { min-height: 38px; padding: .25rem .55rem; font-size: .8rem; }
+.sell .refund { color: #86f2bd; font-variant-numeric: tabular-nums; }
+.sell.is-armed { border-color: #ff7a8e; background: color-mix(in srgb, #ff5470 18%, var(--raised)); color: #ffd6dd; }
+.sell.is-armed .refund { color: #ffe7a3; }
+.overcharge:not(:disabled) { border-color: color-mix(in srgb, var(--weapon) 60%, var(--line)); }
+.services { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 32rem; }
+.service-card { grid-template-columns: minmax(0, 1fr) auto; --tier: #ff5470; }
+.repair:not(:disabled) { border-color: #ff7a8e; }
+
+/* Layered gun art. Tier 3 and 4 thumbnails get a tier-coloured glow. */
+.gun-svg { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 .2rem .18rem #000c); }
+.tier-3 .gun-svg { filter: drop-shadow(0 .2rem .18rem #000c) drop-shadow(0 0 .3rem color-mix(in srgb, var(--tier) 55%, transparent)); }
+.tier-4 .gun-svg { filter: drop-shadow(0 .2rem .18rem #000c) drop-shadow(0 0 .45rem color-mix(in srgb, var(--tier) 75%, transparent)); }
+.weapon-art .gun { display: block; width: 72%; max-width: 8rem; height: 3.6rem; color: var(--weapon); }
 .shop-actions .start { margin-inline-start: auto; min-width: 11rem; }
 .shop-actions .cost img, .ghost .cost img { opacity: .9; }
 
+@media (max-width: 960px) {
+  .loadout-list { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 680px) {
+  .loadout-row { grid-template-columns: 4.2rem minmax(0, 1fr); grid-template-areas: 'gun text' 'actions actions'; }
+  .loadout-gun { grid-area: gun; }
+  .loadout-text { grid-area: text; }
+  .loadout-actions { grid-area: actions; }
+  .loadout-actions button { flex: 1 1 0; }
   .weapon-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .run-summary.lifetime { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .shop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

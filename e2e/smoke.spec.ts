@@ -187,7 +187,8 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   await expect(offers.getByRole('heading')).toHaveText(offerNames);
   await shop.getByRole('button', { name: 'Unlock offers' }).click();
   await expect(shop.getByRole('button', { name: 'Lock offers' })).toBeVisible();
-  await expect(shop.locator('.inv-chip')).toHaveText(['Scatter Tier 1']);
+  await expect(shop.locator('.loadout-row .loadout-name')).toHaveText(['Scatter Tier 1']);
+  await expect(shop.getByRole('button', { name: /^Scatter Tier 1: your last weapon/ })).toBeDisabled();
 
   const next = shop.getByRole('button', { name: 'Start Wave 2' });
   if (isMobile) {
@@ -223,4 +224,59 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   await expect(hardcore).toBeChecked();
   await expect(title.locator('.run-summary dd')).toHaveText(
     [String(record.highScore), '1', '0', String(record.kills), '0', '1']);
+});
+
+declare global {
+  interface Window { __gridbreakFrameWork?: number[] }
+}
+
+test('sells a weapon at full inventory and starts the next wave without frame spikes', async ({ page, isMobile }) => {
+  await page.goto('/?testWaveDuration=3&testFullLoadout=1');
+  const title = page.getByRole('dialog', { name: 'GRIDBREAK' });
+  await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
+  const play = title.getByRole('button', { name: 'Play' });
+  if (isMobile) await play.tap(); else await play.click();
+
+  const shop = page.getByRole('dialog', { name: 'Supply Depot' });
+  await expect(shop).toBeVisible({ timeout: 10_000 });
+  await expectViewportFit(page, '.shop-panel');
+  const rows = shop.locator('.loadout-row');
+  await expect(rows).toHaveCount(6);
+  await expect(shop.getByRole('heading', { name: 'Weapons (6/6)' })).toBeVisible();
+  const wallet = shop.locator('.wallet strong');
+  const before = Number(await wallet.textContent());
+
+  // Selling takes two presses: the first arms the button, the second confirms.
+  const sell = rows.nth(1).getByRole('button', { name: /^Sell .+ for \d+ Scrap$/ });
+  const refund = Number(/for (\d+) Scrap/.exec((await sell.getAttribute('aria-label'))!)![1]);
+  expect(refund).toBeGreaterThan(0);
+  if (isMobile) await sell.tap(); else await sell.click();
+  const confirm = rows.nth(1).getByRole('button', { name: /^Confirm selling / });
+  await expect(confirm).toBeFocused();
+  await expect(wallet).toHaveText(String(before));
+  if (isMobile) await confirm.tap(); else await page.keyboard.press('Space');
+  await expect(rows).toHaveCount(5);
+  await expect(shop.getByRole('heading', { name: 'Weapons (5/6)' })).toBeVisible();
+  await expect(wallet).toHaveText(String(before + refund));
+
+  const next = shop.getByRole('button', { name: 'Start Wave 2' });
+  while (await next.isDisabled()) {
+    const choose = shop.getByRole('button', { name: /: Choose$/ }).first();
+    if (isMobile) await choose.tap(); else await choose.click();
+  }
+  const samples = await page.evaluate(() => window.__gridbreakFrameWork!.length);
+  expect(samples).toBeGreaterThan(0);
+  if (isMobile) await next.tap();
+  else {
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press('Enter');
+  }
+  await expect(page.locator('[data-hud="wave"]')).toHaveText('Wave 2');
+  await page.waitForTimeout(1200);
+  // Main-thread work for the first frames of the wave, newest last.
+  const work = await page.evaluate(() => window.__gridbreakFrameWork!.slice(-60));
+  const worst = Math.max(...work);
+  console.info(`wave-start frame work: worst ${worst.toFixed(1)} ms over ${work.length} frames`);
+  expect(work.length).toBeGreaterThan(20);
+  expect(worst).toBeLessThan(16); // One 60 Hz frame budget.
 });

@@ -1,9 +1,8 @@
 import { DIFFICULTIES, STARTING_WEAPONS, type StartingWeapon } from '../engine/data/difficulty';
 import type { Difficulty, GameState } from '../engine/types';
-import { WEAPON_ICON } from '../render/assets';
 import { WEAPON_COLOR } from '../render/sprites';
 import { runScore, type SaveData } from '../storage/save';
-import { WEAPON_GLYPHS } from './icons';
+import { gunArt } from './gun-art';
 
 type View = 'title' | 'pause' | 'dead' | 'victory';
 type Actions = {
@@ -28,7 +27,7 @@ const LOADOUTS: Record<StartingWeapon, { name: string; role: string }> = {
 };
 const DIFFICULTY_ROLE: Record<Difficulty, string> = {
   standard: 'The intended campaign',
-  hardcore: '+35% enemy HP, +20% spawns, +20% Scrap',
+  hardcore: '+35% enemy HP, +20% spawns and Scrap per wave',
 };
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -56,15 +55,9 @@ function option(group: string, value: string, name: string, role: string, checke
 }
 
 function weaponArt(weapon: StartingWeapon): HTMLElement {
-  const art = el('span', 'choice-art');
+  const art = el('span', 'choice-art tier-1');
   art.style.setProperty('--weapon', WEAPON_COLOR[weapon]);
-  const icon = WEAPON_ICON[weapon];
-  if (icon) {
-    const img = el('img');
-    img.src = icon;
-    img.alt = '';
-    art.append(img);
-  } else art.innerHTML = WEAPON_GLYPHS[weapon];
+  art.innerHTML = gunArt(weapon, 1);
   return art;
 }
 

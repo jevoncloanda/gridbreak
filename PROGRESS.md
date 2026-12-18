@@ -68,3 +68,35 @@ Verification: typecheck, 18 Vitest tests, the production build, and both Playwri
 - **Tests:** Playwright runs with `workers: 2`. The smoke test now picks Scattergun on Hardcore and checks the loadout in the shop inventory and the save. It starts Wave 2 with Enter on desktop, using 1 for any pending upgrade first. It checks that keycaps are visible on desktop and hidden on touch, and that the loadout and lifetime stats are restored after a reload. It still checks for zero 4xx/5xx responses, zero `console.error` and zero `pageerror`.
 - **Verification:** typecheck, 35 Vitest tests in 7 files, the production build, and both Playwright projects passed. With `--repeat-each=3`, 6 of 6 passed.
 - **dist/:** 42 files, 133,142 bytes (130.0 KiB). That is 36 sprites, `License.txt`, `index.html`, `manifest.webmanifest`, `icon.svg`, one JS bundle (58,982 bytes) and one CSS bundle (15,343 bytes).
+
+- Phase 8: arena cover, wave-start pacing, weapon selling, a Scrap economy rebalance with new sinks, and layered gun art.
+
+## Phase 8
+
+- **Cover:** `src/engine/data/obstacles.ts` defines seven fixed obstacles: four round pillars (radius 30) and three 44 x 170 / 180 x 44 blocks. `src/engine/obstacles.ts` pushes the player, enemies and newly spawned enemies out of them every tick. An enemy pressed against cover slides along it toward the player and keeps that side (`Enemy.slide`) while in contact, so a head-on approach can't stall at the middle of a face. Cover stops hostile shots. Player shots pass over it, so auto-aim never wastes a volley on cover. Tests check that obstacles are at least 200 units from the player start, the Apex spawn and the walls, and that every gap is wider than 2.5 Apex diameters. They also cover push-out, stopping the player without trapping them, a brute walking round a block from dead-on, cover blocking shots, and a per-tick check across 12 bot campaigns that no body is ever inside cover.
+- **World dressing:** the floor bake adds cracks, drain grates, dim rubble and lane chevrons, kept clear of cover. Each obstacle gets a yellow and black hazard apron, a soft drop shadow and a bevelled concrete body. Blocks get striped end caps and pillars get bolted caps. If sprites fail, the flat fallback floor draws plain obstacle shapes.
+- **Render audit:** entities and effects are clipped to the outer wall rectangle, and alpha and composite mode are reset before the effects overlay, so edge particles, numbers and flashes can't paint into the void. Hit flashes still use the white silhouettes made once at load; nothing is allocated per hit. The per-frame live-enemy array is reused.
+- **Wave-start pacing:**
+  - Sprite images are force-decoded on load.
+  - Every sprite, flash silhouette and the floor are drawn once at load so their GPU uploads happen behind the title screen.
+  - `Effects.prewarm` runs every event and draw path once and then resets.
+  - Damage-number fonts are set only when they change.
+  - Menu transitions restart the frame clock, so the first wave frame no longer runs up to 100 ms of catch-up ticks.
+  - The hidden shop DOM is removed 500 ms after the wave starts instead of in the keypress that starts it.
+  - Shop shortcuts ignore a hidden panel.
+
+  With `?testWaveDuration`, `window.__gridbreakFrameWork` records the main-thread work per frame. The new smoke test requires every one of the 60 frames after the Wave 2 start to stay under 16 ms; observed worst cases were 0.9 to 4.0 ms. I did not capture a before-fix spike to compare against.
+- **Selling:** `sellWeapon` refunds `round(20 x 2^(tier-1) x 0.35)`, which is 7 / 14 / 28 / 56 Scrap for Tiers 1 to 4, regardless of wave or weapon. Selling works at any inventory size, including 6/6, but the last weapon can't be sold. In the depot each weapon row has Sell, which arms a Confirm sell button and moves focus to it; pressing it again sells. Keyboard users can Tab to it and use Space or Enter. The 1-4, R and Enter shortcuts are unchanged.
+- **Economy:** the bot measurements showed 100% of shops from Wave 6 on held enough Scrap to buy out every offer and still reroll; by Wave 9 the bot carried about 370 unspendable Scrap. Changes:
+  - Offer prices are multiplied by `1 + 0.13 x (wave - 1)`.
+  - Rerolls cost `4 + wave + rerolls x (3 + floor(wave / 4))`.
+  - Scrap per kill tapers by `1 / (1 + 0.06 x (wave - 1))`, never below 1.
+  - Hardcore's per-kill Scrap multiplier is now 1. Its 20% higher spawn rate already gives about 20% more Scrap per wave, and keeping 1.2 on top left about 20% of late Hardcore shops in surplus even after the other changes.
+  - New sinks: Overcharge raises a weapon one tier for `round(20 x 2^(tier-1) x 1.4 x priceScale)`, +30% for each overcharge in the same shop, then merges it with any matching weapon. Repair restores 35% of max HP for `(6 + 2 x wave) x (1 + 0.5 x repairs)`.
+  - The bot repairs below 70% HP and spends leftovers on the cheapest overcharge.
+
+  Results: late-wave surplus shops fell to 0/195 on Standard and 10/171 on Hardcore, enforced below 10% in `economy.test.ts`. The 50-run gate still passes: average wave 9.90, Wave 10 wins 45/50, past Wave 3 50/50.
+- **Gun art:** `src/ui/gun-art.ts` draws a layered inline SVG for each archetype: Pulse sidearm with ring emitter, Scatter with three barrels and a pump, Arc Blade with a lightning edge, Rail Lance with twin rails and coils, Cryo tank with frost fins, and Coil ring stack. Each uses its weapon accent colour, tier pips and trim, and a tier-coloured glow at Tiers 3 and 4. They replace the Kenney gun PNGs on title loadout cards, shop offers and the new loadout rows, and the three `weapon_*.png` files were removed from the pack.
+- **Test hook:** with `?testWaveDuration`, `?testFullLoadout=1` starts runs with 6 weapons so the smoke test can sell at full inventory.
+- **Verification:** typecheck, 53 Vitest tests in 10 files, the production build, and 4 Playwright tests (2 per project) passed. With `--repeat-each=3`, 12 of 12 passed.
+- **dist/:** 39 files, 146,368 bytes (142.9 KiB), with a 71,833-byte JS bundle and a 16,533-byte CSS bundle.

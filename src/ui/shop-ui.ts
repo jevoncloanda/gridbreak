@@ -1,10 +1,17 @@
 import { ITEMS } from '../engine/data/items';
 import { WEAPONS } from '../engine/data/weapons';
-import { buyOffer, canBuyOffer, chooseUpgrade, leaveShop, rerollCost, rerollShop, rerollUpgrades, toggleLock, WEAPON_LIMIT } from '../engine/shop';
+import {
+  buyOffer, canBuyOffer, canRepair, chooseUpgrade, leaveShop, overchargeCost, overchargeWeapon, REPAIR_FRACTION, repairCost,
+  repairHull, rerollCost, rerollShop, rerollUpgrades, sellRefund, sellWeapon, toggleLock, WEAPON_LIMIT,
+} from '../engine/shop';
 import type { GameState, ItemId, Stats, Tier, Weapon, WeaponId } from '../engine/types';
-import { SCRAP_ICON, WEAPON_ICON } from '../render/assets';
+import { SCRAP_ICON } from '../render/assets';
 import { WEAPON_COLOR } from '../render/sprites';
+import { gunArt } from './gun-art';
 import { ITEM_ICONS, WEAPON_GLYPHS } from './icons';
+
+/** Inventory slot awaiting its second "Confirm sell" press, as `index:kind:tier`. */
+let armedSell: string | null = null;
 
 const UPGRADE_REROLL = 3;
 const statLabels: Record<keyof Stats, string> = {
@@ -28,7 +35,7 @@ let active: Shortcuts | undefined;
 // One listener for the page's lifetime; each render swaps the target buttons.
 window.addEventListener('keydown', event => {
   const shortcuts = active;
-  if (!shortcuts?.panel.isConnected || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (!shortcuts?.panel.isConnected || shortcuts.panel.closest('[hidden]') || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
   const target = event.target instanceof HTMLElement ? event.target : null;
   if (target?.closest('input, textarea, select, [contenteditable]')) return;
   let button: HTMLButtonElement | undefined;
@@ -89,23 +96,14 @@ function scrapIcon(): HTMLImageElement {
   return img;
 }
 
-function weaponArt(kind: WeaponId): HTMLElement {
+function weaponArt(kind: WeaponId, tier: Tier): HTMLElement {
   const art = el('div', 'card-art weapon-art');
   art.style.setProperty('--weapon', WEAPON_COLOR[kind]);
-  const icon = WEAPON_ICON[kind];
-  if (icon) {
-    const img = el('img', 'weapon-sprite');
-    img.src = icon;
-    img.alt = '';
-    art.append(img);
-    const glyph = el('span', 'weapon-glyph');
-    glyph.innerHTML = WEAPON_GLYPHS[kind];
-    art.append(glyph);
-  } else {
-    const glyph = el('span', 'weapon-glyph is-hero');
-    glyph.innerHTML = WEAPON_GLYPHS[kind];
-    art.append(glyph);
-  }
+  const gun = el('span', 'gun');
+  gun.innerHTML = gunArt(kind, tier);
+  const glyph = el('span', 'weapon-glyph');
+  glyph.innerHTML = WEAPON_GLYPHS[kind];
+  art.append(gun, glyph);
   return art;
 }
 
@@ -168,6 +166,7 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
   panel.append(head);
 
   const act = (change: () => boolean) => () => {
+    armedSell = null;
     if (change()) { refresh(); sound(); }
   };
   const section = (title: string, className: string, note?: string) => {
@@ -210,7 +209,7 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
     const weapon = offer.kind === 'weapon';
     const name = weapon ? WEAPONS[offer.weapon][offer.tier].name : ITEMS[offer.item].name;
     const card = el('article', `shop-card ${weapon ? `tier-${offer.tier}` : 'tier-item'}`);
-    const art = weapon ? weaponArt(offer.weapon) : itemArt(offer.item);
+    const art = weapon ? weaponArt(offer.weapon, offer.tier) : itemArt(offer.item);
     art.append(el('span', 'tier-badge', weapon ? `Tier ${offer.tier}` : 'Module'));
     const merge = weapon ? mergedTier(player.weapons, offer.weapon, offer.tier) : null;
     if (merge) {
@@ -237,20 +236,66 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
     offers.append(card);
   });
 
-  const inventory = section(`Weapons (${player.weapons.length}/${WEAPON_LIMIT})`, 'inventory', 'Matching weapons below Tier 4 merge on purchase');
-  player.weapons.forEach(({ kind, tier }) => {
-    const chip = el('span', `inv-chip tier-${tier}`);
-    chip.style.setProperty('--weapon', WEAPON_COLOR[kind]);
-    const glyph = el('span', 'inv-glyph');
-    glyph.innerHTML = WEAPON_GLYPHS[kind];
-    chip.append(glyph, el('span', 'inv-name', WEAPONS[kind][tier].name), ' ', el('span', 'inv-tier', `Tier ${tier}`));
-    inventory.append(chip);
+  const inventory = section(`Weapons (${player.weapons.length}/${WEAPON_LIMIT})`, 'loadout-list',
+    'Matching weapons below Tier 4 merge on purchase or overcharge');
+  const lastWeapon = player.weapons.length <= 1;
+  player.weapons.forEach(({ kind, tier }, index) => {
+    const weaponName = WEAPONS[kind][tier].name;
+    const row = el('article', `loadout-row tier-${tier}`);
+    row.style.setProperty('--weapon', WEAPON_COLOR[kind]);
+    const gun = el('span', 'loadout-gun');
+    gun.innerHTML = gunArt(kind, tier);
+    const text = el('span', 'loadout-text');
+    text.append(el('span', 'loadout-name', `${weaponName} Tier ${tier}`), el('span', 'loadout-role', index === 0 ? 'Primary' : `Slot ${index + 1}`));
+    const actionsBox = el('span', 'loadout-actions');
+    const upgrade = overchargeCost(state, index);
+    const overcharge = upgrade === null
+      ? makeButton('Max tier', () => undefined, true)
+      : makeButton(`Overcharge T${tier + 1}`, act(() => overchargeWeapon(state, index)), player.scrap < upgrade, upgrade);
+    overcharge.classList.add('overcharge');
+    overcharge.setAttribute('aria-label', upgrade === null
+      ? `${weaponName} Tier ${tier}: max tier`
+      : `Overcharge ${weaponName} to Tier ${tier + 1} for ${upgrade} Scrap`);
+    const refund = sellRefund({ kind, tier, cooldown: 0 });
+    const key = `${index}:${kind}:${tier}`;
+    const armed = armedSell === key;
+    const sell = makeButton(armed ? 'Confirm sell' : 'Sell', () => {
+      if (armedSell !== key) { armedSell = key; refresh(); return; }
+      armedSell = null;
+      if (sellWeapon(state, index)) sound();
+      refresh();
+    }, lastWeapon);
+    sell.append(' ', el('span', 'refund', `+${refund}`));
+    sell.classList.add('sell');
+    if (armed) sell.classList.add('is-armed');
+    sell.setAttribute('aria-label', lastWeapon
+      ? `${weaponName} Tier ${tier}: your last weapon can't be sold`
+      : `${armed ? 'Confirm selling' : 'Sell'} ${weaponName} Tier ${tier} for ${refund} Scrap`);
+    if (lastWeapon) sell.title = 'Keep at least one weapon equipped';
+    actionsBox.append(overcharge, sell);
+    row.append(gun, text, actionsBox);
+    inventory.append(row);
   });
+
+  const services = section('Field services', 'services');
+  const repairCard = el('article', 'service-card');
+  const heal = Math.min(player.stats.maxHp - player.hp, player.stats.maxHp * REPAIR_FRACTION);
+  const hull = el('span', 'service-text');
+  hull.append(el('span', 'loadout-name', 'Hull repair'),
+    el('span', 'loadout-role', `${Math.ceil(player.hp)} / ${player.stats.maxHp} Hull`));
+  const repairPrice = repairCost(state);
+  const full = player.hp >= player.stats.maxHp;
+  const repair = makeButton(full ? 'Hull full' : `Repair +${Math.ceil(heal)}`, act(() => repairHull(state)), !canRepair(state), full ? undefined : repairPrice);
+  repair.classList.add('repair');
+  repair.setAttribute('aria-label', full ? 'Hull repair: hull is full' : `Repair ${Math.ceil(heal)} Hull for ${repairPrice} Scrap`);
+  repairCard.append(hull, repair);
+  services.append(repairCard);
 
   const controls = el('footer', 'panel-actions shop-actions');
   const cost = rerollCost(state);
   const lock = makeButton(shop.locked ? 'Unlock offers' : 'Lock offers', () => {
     if (state.phase !== 'shop') return;
+    armedSell = null;
     toggleLock(state);
     refresh();
     sound();
@@ -270,6 +315,7 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
   const oldFocus = root.contains(document.activeElement) ? label(document.activeElement) : undefined;
   root.replaceChildren(panel);
   const buttons = Array.from(panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
-  (buttons.find(button => label(button) === oldFocus)
+  (panel.querySelector<HTMLButtonElement>('.sell.is-armed')
+    ?? buttons.find(button => label(button) === oldFocus)
     ?? (shop.pendingLevels > 0 ? buttons[0] : next))?.focus({ preventScroll: true });
 }

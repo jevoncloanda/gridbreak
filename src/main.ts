@@ -1,6 +1,7 @@
 import './style.css';
 import './ui/touch.css';
 import { continueEndless, createGame, FIXED_DT, step } from './engine/sim';
+import { WEAPON_LIMIT } from './engine/shop';
 import { Synth } from './audio/synth';
 import { Effects } from './render/effects';
 import { ArenaCanvas } from './render/canvas';
@@ -16,6 +17,8 @@ const hudRoot = document.querySelector<HTMLElement>('#hud')!;
 const canvas = new ArenaCanvas(document.querySelector<HTMLCanvasElement>('#arena')!);
 const requestedDuration = Number(new URLSearchParams(location.search).get('testWaveDuration'));
 const override = Number.isFinite(requestedDuration) && requestedDuration > 0 ? requestedDuration : undefined;
+/** Test-only: with ?testWaveDuration, ?testFullLoadout=1 starts runs at the 6-weapon cap. */
+const fullLoadout = override !== undefined && new URLSearchParams(location.search).get('testFullLoadout') === '1';
 const save = loadSave();
 const synth = new Synth();
 const effects = new Effects();
@@ -27,19 +30,30 @@ let title = true, paused = false, dash = false, accumulator = 0, loading = true;
 let tally: RunTally = { kills: 0, won: false };
 loadAssets().then(assets => {
   canvas.setAssets(assets);
+  canvas.prewarm(ctx => effects.prewarm(ctx));
   loading = false;
   if (title) refresh();
 });
+/** Test-only frame-work samples (ms of main-thread JS per frame), enabled with ?testWaveDuration. */
+const frameWork: number[] | undefined = override !== undefined ? [] : undefined;
+if (frameWork) (window as Window & { __gridbreakFrameWork?: number[] }).__gridbreakFrameWork = frameWork;
+let modalToken = 0;
 let last = performance.now();
 const keys = new Set<string>();
 const touch = new TouchControls(document.querySelector<HTMLElement>('#touch')!, () => { dash = true; });
 const hud = new Hud(hudRoot, { pause: togglePause, mute });
-function clearInput() { keys.clear(); touch.reset(); dash = false; accumulator = 0; }
+// Transitions restart the clock so the first wave frame doesn't fast-forward through
+// ticks to make up for the time spent building or tearing down a menu.
+function clearInput() { keys.clear(); touch.reset(); dash = false; accumulator = 0; last = performance.now(); }
 function running() { return !title && !paused && state.phase === 'wave'; }
 function restart() {
   // Bank an abandoned run's kills before replacing it.
   if (!title) { recordRun(save, state, tally, false); writeSave(save); }
   state = createGame(Math.random() * 0x100000000 >>> 0, override, { weapon: save.weapon, difficulty: save.difficulty });
+  if (fullLoadout) {
+    const extras = (['pulse', 'scatter', 'arc', 'rail', 'cryo', 'coil'] as const).filter(kind => kind !== save.weapon);
+    for (const kind of extras.slice(0, WEAPON_LIMIT - 1)) state.player.weapons.push({ kind, tier: 1, cooldown: 0 });
+  }
   state.events = [];
   tally = { kills: 0, won: false };
   save.runs++;
@@ -63,7 +77,13 @@ function refresh() {
   hudRoot.hidden = title || (!active && !paused);
   modal.hidden = active;
   hud.update(state, save.muted);
-  if (active) { modal.replaceChildren(); return; }
+  const token = ++modalToken;
+  if (active) {
+    // The modal is already display:none; tear its DOM down after the wave's first frames
+    // instead of inside them. A later refresh bumps the token and cancels this.
+    setTimeout(() => { if (token === modalToken) modal.replaceChildren(); }, 500);
+    return;
+  }
   if (!title && !paused && state.phase === 'shop') { showShop(modal, state, refresh, () => synth.play('shop')); return; }
   const view = title ? 'title' : paused ? 'pause' : state.phase === 'victory' ? 'victory' : 'dead';
   showMenu(modal, view, state, save, loading, {
@@ -87,6 +107,7 @@ window.addEventListener('keyup', e => keys.delete(e.code));
 window.addEventListener('blur', () => { if (running()) togglePause(); else clearInput(); });
 const press = (a: string, b: string) => Number(keys.has(a) || keys.has(b));
 function frame(now: number) {
+  const started = performance.now();
   const elapsed = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
   if (running()) {
@@ -124,6 +145,10 @@ function frame(now: number) {
     offset: save.shake ? effects.offset : undefined, flash: effects.flash,
     recoil: effects.recoil, recoilWeapon: effects.recoilWeapon,
   }, ctx => effects.draw(ctx));
+  if (frameWork) {
+    frameWork.push(performance.now() - started);
+    if (frameWork.length > 600) frameWork.splice(0, frameWork.length - 600);
+  }
   requestAnimationFrame(frame);
 }
 refresh();

@@ -69,13 +69,20 @@ describe('hardcore', () => {
     expect(ratio).toBeLessThan(1.25);
   });
 
-  it('pays about 20% more Scrap per kill', () => {
+  it('earns about 20% more Scrap per wave through spawn volume, not per-kill bonuses', () => {
     const standard = createGame(), hardcore = createGame(1, undefined, { difficulty: 'hardcore' });
     const kinds = Object.keys(ENEMIES) as (keyof typeof ENEMIES)[];
-    const total = (s: GameState) => kinds.reduce((sum, kind) => sum + killScrap(s, kind), 0);
+    expect(kinds.map(kind => killScrap(hardcore, kind))).toEqual(kinds.map(kind => killScrap(standard, kind)));
     expect(kinds.map(kind => killScrap(standard, kind))).toEqual(kinds.map(kind => ENEMIES[kind].scrap));
-    expect(total(hardcore) / total(standard)).toBeGreaterThan(1.15);
-    expect(total(hardcore) / total(standard)).toBeLessThan(1.3);
+    expect(DIFFICULTIES.hardcore.spawnRate).toBe(1.2);
+  });
+
+  it('tapers Scrap per kill on later waves, never below 1', () => {
+    const s = createGame();
+    s.wave = 9;
+    expect(killScrap(s, 'brute')).toBeLessThan(ENEMIES.brute.scrap);
+    s.wave = 400;
+    expect(killScrap(s, 'swarmer')).toBe(1);
   });
 
   it('drops the bonus Scrap and counts the kill', () => {

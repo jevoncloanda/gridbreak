@@ -175,15 +175,43 @@ export class Effects {
     ctx.textBaseline = 'middle';
     ctx.lineWidth = 3;
     ctx.strokeStyle = '#171325';
+    let font = '';
     for (let i = 0; i < this.numbers.count; i++) {
       const n = this.numbers.entries[i];
       ctx.globalAlpha = alpha * Math.min(1, 2 * n.life / n.duration);
-      ctx.font = n.crit ? 'bold 19px monospace' : 'bold 13px monospace';
+      // Font assignment re-parses the string, so only set it when it changes.
+      const next = n.crit ? 'bold 19px monospace' : 'bold 13px monospace';
+      if (next !== font) ctx.font = font = next;
       ctx.fillStyle = n.crit ? GOLD : WHITE;
       ctx.strokeText(n.text, n.x, n.y);
       ctx.fillText(n.text, n.x, n.y);
     }
     ctx.restore();
+  }
+
+  /**
+   * Runs every event and draw path once against a throwaway context, then resets.
+   * The pools are preallocated already; this front-loads JIT compilation and font
+   * parsing so the first hits of a wave don't stall a frame.
+   */
+  prewarm(ctx: CanvasRenderingContext2D): void {
+    const weapons = Object.keys(COLORS) as WeaponId[];
+    const events: FrameEvent[] = [
+      { type: 'hit', id: 1, x: 0, y: 0, damage: 12, crit: false },
+      { type: 'hit', id: 2, x: 0, y: 0, damage: 24, crit: true },
+      { type: 'kill', kind: 'swarmer', x: 0, y: 0 },
+      { type: 'kill', kind: 'apex', x: 0, y: 0 },
+      { type: 'dash', x: 0, y: 0, heading: { x: 1, y: 0 } },
+      { type: 'hurt', damage: 5 },
+      ...weapons.map(weapon => ({ type: 'fire', weapon, x: 0, y: 0 }) as FrameEvent),
+      ...weapons.map(weapon => ({ type: 'beam', weapon, from: { x: 0, y: 0 }, to: { x: 40, y: 10 } }) as FrameEvent),
+    ];
+    for (let i = 0; i < 3; i++) {
+      this.consume(events, false);
+      this.update(1 / 60);
+      this.draw(ctx);
+    }
+    this.reset();
   }
 
   reset(): void {

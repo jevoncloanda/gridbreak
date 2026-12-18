@@ -8,6 +8,22 @@ const itemIds = Object.keys(ITEMS) as ItemId[];
 const weaponIds = Object.keys(WEAPONS) as WeaponId[];
 const nextTier = { 1: 2, 2: 3, 3: 4 } as const;
 
+// Economy. Kill income grows faster than linearly with wave (shorter spawn intervals,
+// longer waves), so prices inflate per wave and the depot offers repeatable sinks.
+/** Price multiplier for a wave: +13% per wave after the first. */
+export const priceScale = (wave: number) => 1 + 0.13 * (Math.max(1, wave) - 1);
+const scaled = (base: number, wave: number) => Math.round(base * priceScale(wave));
+/** Base value of a weapon tier: a Tier N weapon is worth two Tier N-1 weapons. */
+const weaponValue = (tier: Tier) => 20 * 2 ** (tier - 1);
+/** Fraction of a weapon's base value refunded on sale; deliberately unscaled by wave. */
+export const SELL_RATE = 0.35;
+/** Fraction of max HP restored per repair. */
+export const REPAIR_FRACTION = 0.35;
+
+export const weaponPrice = (tier: Tier, wave: number) => scaled(12 + tier * 8, wave);
+export const itemPrice = (item: ItemId, wave: number) => scaled(ITEMS[item].price, wave);
+export const sellRefund = (weapon: Weapon) => Math.round(weaponValue(weapon.tier) * SELL_RATE);
+
 function sample<T>(state: GameState, pool: readonly T[]): T {
   return pool[Math.floor(state.rng.next() * pool.length)];
 }
@@ -15,14 +31,14 @@ function sample<T>(state: GameState, pool: readonly T[]): T {
 function rollOffer(state: GameState): Offer {
   if (state.rng.next() < 0.4) {
     const item = sample(state, itemIds);
-    return { kind: 'item', item, price: ITEMS[item].price };
+    return { kind: 'item', item, price: itemPrice(item, state.wave) };
   }
   const weapon = sample(state, weaponIds);
   const roll = state.rng.next();
   const tier: Tier = state.wave >= 12 && roll < 0.05 ? 4
     : state.wave >= 8 && roll < 0.13 ? 3
     : state.wave >= 4 && roll < 0.3 ? 2 : 1;
-  return { kind: 'weapon', weapon, tier, price: 12 + tier * 8 };
+  return { kind: 'weapon', weapon, tier, price: weaponPrice(tier, state.wave) };
 }
 
 function rollPicks(state: GameState): void {
@@ -45,25 +61,28 @@ function applyItem(state: GameState, item: ItemId): void {
 }
 
 function addWeapon(weapons: Weapon[], kind: WeaponId, tier: Tier): boolean {
-  let index = tier < 4 ? weapons.findIndex(w => w.kind === kind && w.tier === tier) : -1;
+  const index = tier < 4 ? weapons.findIndex(w => w.kind === kind && w.tier === tier) : -1;
   if (index < 0 && weapons.length >= WEAPON_LIMIT) return false;
   if (index < 0 || tier === 4) {
     weapons.push({ kind, tier, cooldown: 0 });
     return true;
   }
+  weapons[index] = { kind, tier: nextTier[tier], cooldown: 0 };
+  mergeFrom(weapons, index);
+  return true;
+}
 
-  // Keep the original slot and merge through any subsequent matching tiers.
-  let merged: Tier = nextTier[tier];
-  weapons[index] = { kind, tier: merged, cooldown: 0 };
-  while (merged < 4) {
+/** Keep the slot at `index` and merge through any subsequent matching tiers. */
+function mergeFrom(weapons: Weapon[], index: number): void {
+  const { kind } = weapons[index];
+  while (weapons[index].tier < 4) {
+    const merged = weapons[index].tier;
     const match = weapons.findIndex((w, i) => i !== index && w.kind === kind && w.tier === merged);
     if (match < 0) break;
-    merged = nextTier[merged as Exclude<Tier, 4>];
-    weapons[index].tier = merged;
+    weapons[index].tier = nextTier[merged as Exclude<Tier, 4>];
     weapons.splice(match, 1);
     if (match < index) index--;
   }
-  return true;
 }
 
 export function openShop(state: GameState): void {
@@ -73,6 +92,8 @@ export function openShop(state: GameState): void {
     (shop.locked ? shop.slots[i] : null) ?? rollOffer(state));
   shop.locked = false;
   shop.rerolls = 0;
+  shop.repairs = 0;
+  shop.overcharges = 0;
   rollPicks(state);
   state.phase = 'shop';
 }
@@ -119,8 +140,9 @@ export function toggleLock(state: GameState): boolean {
   return state.shop.locked = !state.shop.locked;
 }
 
+/** Rerolls start at 4 + wave and each one in the same shop adds 3, plus 1 more per four waves. */
 export function rerollCost(state: GameState): number {
-  return 5 + Math.floor((state.wave - 1) / 2) + state.shop.rerolls * 3;
+  return 4 + state.wave + state.shop.rerolls * (3 + Math.floor(state.wave / 4));
 }
 
 export function rerollShop(state: GameState): boolean {
@@ -139,5 +161,60 @@ export function leaveShop(state: GameState): boolean {
   state.time = 0;
   state.spawnClock = 0;
   state.phase = 'wave';
+  return true;
+}
+
+/** Whether the weapon in this slot can be sold. The last weapon stays, so a run can't be disarmed. */
+export function canSellWeapon(state: GameState, index: number): boolean {
+  return state.phase === 'shop' && Number.isInteger(index) && index >= 0
+    && index < state.player.weapons.length && state.player.weapons.length > 1;
+}
+
+/** Sells an equipped weapon for `sellRefund`, at any inventory size. Later slots shift down. */
+export function sellWeapon(state: GameState, index: number): boolean {
+  if (!canSellWeapon(state, index)) return false;
+  const [weapon] = state.player.weapons.splice(index, 1);
+  state.player.scrap += sellRefund(weapon);
+  return true;
+}
+
+/**
+ * Overcharge: pay to raise one weapon a tier directly, then merge it with any matching
+ * weapon. Each overcharge in the same shop costs 30% more. Null when already Tier 4.
+ */
+export function overchargeCost(state: GameState, index: number): number | null {
+  const weapon = state.player.weapons[index];
+  if (!weapon || weapon.tier >= 4) return null;
+  return Math.round(weaponValue(weapon.tier) * 1.4 * priceScale(state.wave) * (1 + 0.3 * state.shop.overcharges));
+}
+
+export function overchargeWeapon(state: GameState, index: number): boolean {
+  if (state.phase !== 'shop' || !Number.isInteger(index)) return false;
+  const cost = overchargeCost(state, index);
+  if (cost === null || state.player.scrap < cost) return false;
+  const weapons = state.player.weapons;
+  weapons[index] = { ...weapons[index], tier: nextTier[weapons[index].tier as Exclude<Tier, 4>] };
+  mergeFrom(weapons, index);
+  state.player.scrap -= cost;
+  state.shop.overcharges++;
+  return true;
+}
+
+/** Field repair: restores REPAIR_FRACTION of max HP. Costs 6 + 2 per wave, +50% per repair in the same shop. */
+export function repairCost(state: GameState): number {
+  return Math.round((6 + 2 * state.wave) * (1 + 0.5 * state.shop.repairs));
+}
+
+export function canRepair(state: GameState): boolean {
+  const { player } = state;
+  return state.phase === 'shop' && player.hp > 0 && player.hp < player.stats.maxHp && player.scrap >= repairCost(state);
+}
+
+export function repairHull(state: GameState): boolean {
+  if (!canRepair(state)) return false;
+  const { player } = state;
+  player.scrap -= repairCost(state);
+  player.hp = Math.min(player.stats.maxHp, player.hp + player.stats.maxHp * REPAIR_FRACTION);
+  state.shop.repairs++;
   return true;
 }

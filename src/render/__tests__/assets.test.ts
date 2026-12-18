@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { expect, it } from 'vitest';
-import { assetFiles, assetUrl, SCRAP_ICON, WEAPON_ICON } from '../assets';
+import { assetFiles, assetUrl, SCRAP_ICON } from '../assets';
 
 const PACK = join(process.cwd(), 'public', 'assets', 'pack');
 
@@ -19,5 +19,5 @@ it('ships exactly the sprite files the loader requests, plus the licence', () =>
 
 it('points UI thumbnails at loaded files', () => {
   const urls = new Set(assetFiles().map(assetUrl));
-  for (const url of [SCRAP_ICON, ...Object.values(WEAPON_ICON)]) if (url) expect(urls).toContain(url);
+  expect(urls).toContain(SCRAP_ICON);
 });

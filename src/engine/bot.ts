@@ -1,5 +1,5 @@
 import { createGame, direction, FIXED_DT, step, type RunSetup } from './sim';
-import { buyOffer, chooseUpgrade, leaveShop } from './shop';
+import { buyOffer, chooseUpgrade, leaveShop, overchargeCost, overchargeWeapon, repairHull } from './shop';
 import type { GameState, InputSnapshot } from './types';
 export function botInput(s: GameState): InputSnapshot {
   const p = s.player;
@@ -25,8 +25,18 @@ export function botInput(s: GameState): InputSnapshot {
 }
 export function botShop(s: GameState): void {
   while (s.shop.picks.length && chooseUpgrade(s, 0)) { /* resolve each earned level */ }
+  while (s.player.hp < s.player.stats.maxHp * 0.7 && repairHull(s)) { /* patch up before shopping */ }
   for (const kind of ['weapon', 'item']) for (let i = 0; i < s.shop.slots.length; i++) {
     if (s.shop.slots[i]?.kind === kind) buyOffer(s, i);
+  }
+  // Spend what is left on the cheapest overcharge, like a player sinking surplus Scrap.
+  for (;;) {
+    let best = -1, cost = Infinity;
+    s.player.weapons.forEach((_, i) => {
+      const c = overchargeCost(s, i);
+      if (c !== null && c < cost) { cost = c; best = i; }
+    });
+    if (best < 0 || !overchargeWeapon(s, best)) break;
   }
   if (!leaveShop(s)) throw new Error('Bot failed to leave shop');
 }

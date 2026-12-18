@@ -15,3 +15,10 @@ export function waveDefinition(wave: number): WaveDefinition {
   return { duration: 28 + Math.min(17, extra), interval: Math.max(0.24, 0.595 - extra * 0.025), roster: late,
     hpScale: 1.765 + extra * 0.19, damageScale: 1.54 + extra * 0.11 };
 }
+/**
+ * Scrap per kill shrinks as waves get denser: later waves spawn several times more
+ * enemies, so without this late-wave income outruns every price in the depot.
+ */
+export function waveScrapScale(wave: number): number {
+  return 1 / (1 + 0.06 * (Math.max(1, wave) - 1));
+}

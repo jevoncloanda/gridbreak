@@ -1,4 +1,5 @@
 import { WEAPONS } from './data/weapons';
+import { hitsObstacle } from './obstacles';
 import { SpatialHash } from './spatial';
 import type { Body, Enemy, GameState, Projectile } from './types';
 
@@ -154,6 +155,8 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
     shot.x += dx;
     shot.y += dy;
     shot.life -= travel;
+    // Cover stops hostile fire; player shots pass over the low cover so auto-aim never wastes a volley.
+    if (shot.hostile && hitsObstacle(shot.x, shot.y, shot.radius)) continue;
     if (shot.life > 0) state.projectiles[kept++] = shot;
   }
   state.projectiles.length = kept;

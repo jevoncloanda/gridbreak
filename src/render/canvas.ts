@@ -1,6 +1,8 @@
 /// <reference lib="dom" />
 
 import { WEAPONS } from '../engine/data/weapons';
+import { OBSTACLES, type Obstacle } from '../engine/data/obstacles';
+import { obstacleDistance } from '../engine/obstacles';
 import { mulberry32, type Random } from '../engine/rng';
 import { ARENA } from '../engine/sim';
 import type { Enemy, GameState, Vec, WeaponId } from '../engine/types';
@@ -62,6 +64,8 @@ export class ArenaCanvas {
   private assets: Assets | undefined;
   private floor: HTMLCanvasElement | undefined;
   private readonly tracks = new Map<number, Track>();
+  /** Reused per frame to avoid a fresh array allocation on every draw. */
+  private readonly live: Enemy[] = [];
   private readonly pose: Pose = { angle: 0, bob: 0, flash: 0, kick: 0 };
 
   /** The host should size the canvas with CSS independently of its backing buffer. */
@@ -76,10 +80,38 @@ export class ArenaCanvas {
   setAssets(assets: Assets): void {
     this.assets = assets;
     this.floor = this.bakeFloor(assets);
+    this.warmSprites(assets);
     const { dataset } = this.canvas;
     dataset.assetsLoaded = String(assets.loaded);
     dataset.assetsFailed = String(assets.failed);
     dataset.assets = 'ready';
+  }
+
+  /**
+   * Runs `work` against the arena context, then leaves it as it found it. The next
+   * frame repaints every pixel, so anything drawn here is never seen.
+   */
+  prewarm(work: (ctx: CanvasRenderingContext2D) => void): void {
+    const { ctx } = this;
+    ctx.save();
+    try { work(ctx); } finally { ctx.beginPath(); ctx.restore(); }
+  }
+
+  /**
+   * Draws every sprite, flash silhouette and the floor once at load, so texture uploads
+   * happen behind the title screen instead of on the first frames of a wave.
+   */
+  private warmSprites(assets: Assets): void {
+    const sprites = [...Object.values(assets.player), ...Object.values(assets.enemies), ...Object.values(assets.tiles).flat()];
+    this.prewarm(ctx => {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      for (const sprite of sprites) {
+        if (!sprite) continue;
+        ctx.drawImage(sprite.image, 0, 0, 2, 2);
+        if (sprite.flash) ctx.drawImage(sprite.flash, 0, 0, 2, 2);
+      }
+      if (this.floor) ctx.drawImage(this.floor, 0, 0, 2, 2);
+    });
   }
 
   /** dt is in seconds. fx.offset is camera shake in world units; overlay shares the world transform. */
@@ -115,8 +147,15 @@ export class ArenaCanvas {
       }
       ctx.setTransform(scaleX, 0, 0, scaleY, -left * scaleX, -top * scaleY);
       this.drawArena(left, top, viewWidth, viewHeight);
+      // Nothing dynamic may paint past the outer wall: particles, numbers or flashes
+      // near the edge would otherwise smear into the void band.
+      ctx.beginPath();
+      ctx.rect(-WALL, -WALL, ARENA.width + 2 * WALL, ARENA.height + 2 * WALL);
+      ctx.clip();
       this.drawEntities(state, step, fx);
       ctx.beginPath();
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
       overlay?.(ctx);
     } finally {
       // The current path isn't part of the saved context state.
@@ -129,7 +168,8 @@ export class ArenaCanvas {
     const { ctx, time, assets } = this;
     const { player } = state;
     const flash = fx.flash;
-    const live: Enemy[] = [];
+    const live = this.live;
+    live.length = 0;
     for (const enemy of state.enemies) {
       if (enemy.hp <= 0) continue;
       drawWarning(ctx, enemy, time);
@@ -244,6 +284,172 @@ export class ArenaCanvas {
     ctx.lineWidth = 6;
     ctx.strokeStyle = '#29445d';
     ctx.strokeRect(3, 3, ARENA.width - 6, ARENA.height - 6);
+    ctx.fillStyle = '#3a475d';
+    for (const o of OBSTACLES) { this.obstaclePath(ctx, o, 0); ctx.fill(); }
+  }
+
+  /** Flat, low-contrast floor dressing: cracks, drain grates, rubble and lane chevrons. */
+  private dressFloor(ctx: CanvasRenderingContext2D, rng: Random, tiles: Assets['tiles']): void {
+    const { width: W, height: H } = ARENA;
+    const clear = (x: number, y: number, pad: number) => OBSTACLES.every(o => obstacleDistance(o, x, y) > pad);
+    // Hairline cracks.
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 22; i++) {
+      let x = 60 + rng.next() * (W - 120), y = 60 + rng.next() * (H - 120);
+      let a = rng.next() * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let s = 0, n = 4 + Math.floor(rng.next() * 5); s < n; s++) {
+        a += (rng.next() - 0.5) * 1.2;
+        x += Math.cos(a) * (10 + rng.next() * 18);
+        y += Math.sin(a) * (10 + rng.next() * 18);
+        ctx.lineTo(x, y);
+      }
+      ctx.lineWidth = 1.2 + rng.next();
+      ctx.strokeStyle = 'rgba(2, 4, 9, 0.5)';
+      ctx.stroke();
+    }
+    // Drain grates on a loose ring around the centre.
+    for (let i = 0; i < 6; i++) {
+      const a = i / 6 * Math.PI * 2 + 0.4, x = W / 2 + Math.cos(a) * 330, y = H / 2 + Math.sin(a) * 250;
+      if (!clear(x, y, 40)) continue;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(a);
+      ctx.fillStyle = 'rgba(3, 6, 12, 0.6)';
+      ctx.fillRect(-15, -10, 30, 20);
+      ctx.fillStyle = 'rgba(150, 170, 200, 0.16)';
+      for (let k = -11; k <= 9; k += 5) ctx.fillRect(k, -7, 2, 14);
+      ctx.strokeStyle = 'rgba(150, 170, 200, 0.22)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-15, -10, 30, 20);
+      ctx.restore();
+    }
+    // Rubble: small, flat and dim so it never reads as a pickup or cover.
+    for (let i = 0; i < 34 && tiles.rock.length; i++) {
+      const x = 50 + rng.next() * (W - 100), y = 50 + rng.next() * (H - 100);
+      if (!clear(x, y, 30)) continue;
+      const rock = pick(rng, tiles.rock), s = (6 + rng.next() * 7) / Math.max(rock.width, rock.height);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rng.next() * Math.PI * 2);
+      ctx.scale(s, s);
+      ctx.globalAlpha = 0.45;
+      ctx.drawImage(rock.image, -rock.pivotX, -rock.pivotY);
+      ctx.restore();
+    }
+    // Chevrons painted in the lanes between cover, pointing at the centre.
+    for (const [x, y] of [[800, 300], [800, 830], [560, 600], [1040, 600]]) {
+      const a = Math.atan2(H / 2 - y, W / 2 - x);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(a);
+      ctx.strokeStyle = 'rgba(255, 196, 61, 0.22)';
+      ctx.lineWidth = 6;
+      ctx.lineJoin = 'miter';
+      for (const off of [-16, 4]) {
+        ctx.beginPath();
+        ctx.moveTo(off - 8, -14); ctx.lineTo(off + 6, 0); ctx.lineTo(off - 8, 14);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  private obstaclePath(ctx: CanvasRenderingContext2D, o: Obstacle, pad: number): void {
+    ctx.beginPath();
+    if (o.kind === 'pillar') { ctx.arc(o.x, o.y, o.radius + pad, 0, Math.PI * 2); return; }
+    const x = o.x - o.width / 2 - pad, y = o.y - o.height / 2 - pad, w = o.width + 2 * pad, h = o.height + 2 * pad;
+    if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, Math.max(4, pad));
+    else ctx.rect(x, y, w, h);
+  }
+
+  /** Cover: painted hazard apron, soft drop shadow, then a bevelled concrete body. */
+  private bakeObstacles(ctx: CanvasRenderingContext2D, tiles: Assets['tiles']): void {
+    const texture = tiles.wall[2] ?? tiles.wall[0];
+    const pattern = texture ? ctx.createPattern(texture.image, 'repeat') : null;
+    for (const o of OBSTACLES) {
+      // Hazard apron: alternating yellow and black dashes on the floor.
+      this.obstaclePath(ctx, o, 14);
+      ctx.lineWidth = 7;
+      ctx.setLineDash([12, 12]);
+      ctx.strokeStyle = 'rgba(255, 196, 61, 0.5)';
+      ctx.stroke();
+      ctx.lineDashOffset = 12;
+      ctx.strokeStyle = 'rgba(6, 8, 14, 0.55)';
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetX = 6;
+      ctx.shadowOffsetY = 10;
+      this.obstaclePath(ctx, o, 0);
+      ctx.fillStyle = '#5d6f86';
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      this.obstaclePath(ctx, o, 0);
+      ctx.clip();
+      if (pattern) { ctx.fillStyle = pattern; ctx.fill(); }
+      ctx.fillStyle = 'rgba(20, 30, 46, 0.35)';
+      ctx.fill();
+      // Lit top-left rim and shaded bottom-right rim give the slab height.
+      const light = o.kind === 'pillar'
+        ? ctx.createLinearGradient(o.x - o.radius, o.y - o.radius, o.x + o.radius, o.y + o.radius)
+        : ctx.createLinearGradient(o.x - o.width / 2, o.y - o.height / 2, o.x + o.width / 2, o.y + o.height / 2);
+      light.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+      light.addColorStop(0.5, 'rgba(255, 255, 255, 0)');
+      light.addColorStop(1, 'rgba(0, 0, 0, 0.35)');
+      ctx.fillStyle = light;
+      ctx.fill();
+      if (o.kind === 'block') {
+        // Hazard caps on the short ends.
+        const along = o.width > o.height;
+        const cap = 16;
+        ctx.save();
+        ctx.beginPath();
+        if (along) {
+          ctx.rect(o.x - o.width / 2, o.y - o.height / 2, cap, o.height);
+          ctx.rect(o.x + o.width / 2 - cap, o.y - o.height / 2, cap, o.height);
+        } else {
+          ctx.rect(o.x - o.width / 2, o.y - o.height / 2, o.width, cap);
+          ctx.rect(o.x - o.width / 2, o.y + o.height / 2 - cap, o.width, cap);
+        }
+        ctx.clip();
+        ctx.fillStyle = '#e0a92c';
+        ctx.fillRect(o.x - o.width / 2, o.y - o.height / 2, o.width, o.height);
+        ctx.strokeStyle = '#151a24';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        for (let k = -o.width - o.height; k < o.width + o.height; k += 12) {
+          ctx.moveTo(o.x + k, o.y - o.height / 2 - 4);
+          ctx.lineTo(o.x + k + o.height + 8, o.y + o.height / 2 + 4);
+        }
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.beginPath();
+        ctx.arc(o.x, o.y, o.radius * 0.55, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(10, 15, 24, 0.45)';
+        ctx.fill();
+        ctx.fillStyle = 'rgba(200, 215, 235, 0.35)';
+        for (let k = 0; k < 4; k++) {
+          const a = k * Math.PI / 2 + Math.PI / 4;
+          ctx.beginPath();
+          ctx.arc(o.x + Math.cos(a) * o.radius * 0.75, o.y + Math.sin(a) * o.radius * 0.75, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+      this.obstaclePath(ctx, o, 0);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#0a0f18';
+      ctx.stroke();
+    }
   }
 
   /** Renders the static arena (floor, markings, walls, props) once at 1 px per world unit. */
@@ -335,7 +541,9 @@ export class ArenaCanvas {
     edge(0, H, 0, H - lip, 0, H - lip, W, lip);
     edge(0, 0, lip, 0, 0, 0, lip, H);
     edge(W, 0, W - lip, 0, W - lip, 0, lip, H);
+    this.dressFloor(ctx, rng, tiles);
     ctx.restore();
+    this.bakeObstacles(ctx, tiles);
 
     // Concrete perimeter wall on a one-tile band outside the arena.
     if (tiles.wall.length) {

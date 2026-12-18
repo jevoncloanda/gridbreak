@@ -6,13 +6,13 @@ export interface DifficultyDefinition {
   hpScale: number;
   /** Multiplies the regular spawn rate (the interval is divided by it). */
   spawnRate: number;
-  /** Multiplies Scrap per kill, rounded to whole Scrap per drop. */
+  /** Multiplies Scrap per kill, rounded to whole Scrap per drop. Hardcore keeps 1: its +20% spawns already add about +20% Scrap per wave, and a per-kill bonus on top left late-wave Scrap unspendable. */
   scrapScale: number;
 }
 
 export const DIFFICULTIES: Record<Difficulty, DifficultyDefinition> = {
   standard: { name: 'Standard', hpScale: 1, spawnRate: 1, scrapScale: 1 },
-  hardcore: { name: 'Hardcore', hpScale: 1.35, spawnRate: 1.2, scrapScale: 1.2 },
+  hardcore: { name: 'Hardcore', hpScale: 1.35, spawnRate: 1.2, scrapScale: 1 },
 };
 
 /** Weapons offered as a starting loadout, in menu order. */

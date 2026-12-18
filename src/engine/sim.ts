@@ -1,8 +1,9 @@
 import { tickCombat, damagePlayer } from "./combat";
 import { ENEMIES, CHARGE_TELEGRAPH, SPAWN_TELEGRAPH } from "./data/enemies";
 import { DIFFICULTIES, isDifficulty, isStartingWeapon, type StartingWeapon } from './data/difficulty';
-import { CAMPAIGN_WAVES, waveDefinition, type WaveDefinition } from "./data/waves";
+import { CAMPAIGN_WAVES, waveDefinition, waveScrapScale, type WaveDefinition } from "./data/waves";
 import { openShop } from "./shop";
+import { resolveObstacles } from './obstacles';
 import type { Difficulty, EnemyId } from "./types";
 import { mulberry32 } from './rng';
 import type { Body, Enemy, GameState, InputSnapshot, Vec } from './types';
@@ -18,7 +19,7 @@ export function createGame(seed = 1, waveDurationOverride?: number, setup: RunSe
   return { rng: mulberry32(seed), player: { x: 800, y: 600, radius: 14, hp: 100,
     stats: { maxHp: 100, speed: 240, armor: 0, dodge: 0, crit: 0.05, damage: 1, haste: 1, regen: 0 },
     dashTime: 0, dashCooldown: 0, heading: { x: 1, y: 0 }, weapons: [{ kind: weapon, tier: 1, cooldown: 0 }], scrap: 0, xp: 0, level: 1 },
-    enemies: [], projectiles: [], gems: [], shop: { slots: [], locked: false, rerolls: 0, picks: [], pendingLevels: 0 },
+    enemies: [], projectiles: [], gems: [], shop: { slots: [], locked: false, rerolls: 0, repairs: 0, overcharges: 0, picks: [], pendingLevels: 0 },
     phase: 'wave', waveDurationOverride, wave: 1, time: 0, spawnClock: 0, nextId: 1, won: false, bossDefeated: false,
     difficulty, kills: 0 };
 }
@@ -26,9 +27,9 @@ export function createGame(seed = 1, waveDurationOverride?: number, setup: RunSe
 export function enemyMaxHp(state: GameState, kind: EnemyId): number {
   return ENEMIES[kind].hp * waveDefinition(state.wave).hpScale * DIFFICULTIES[state.difficulty].hpScale;
 }
-/** Scrap dropped by one kill, after the difficulty bonus. */
+/** Scrap dropped by one kill, after the wave taper and the difficulty bonus; never below 1. */
 export function killScrap(state: GameState, kind: EnemyId): number {
-  return Math.round(ENEMIES[kind].scrap * DIFFICULTIES[state.difficulty].scrapScale);
+  return Math.max(1, Math.round(ENEMIES[kind].scrap * waveScrapScale(state.wave) * DIFFICULTIES[state.difficulty].scrapScale));
 }
 export function clampBody(b: Body): void {
   b.x = Math.max(b.radius, Math.min(ARENA.width - b.radius, b.x));
@@ -58,6 +59,7 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
   p.x += p.heading.x * 830 * dash + move.x * p.stats.speed * (dt - dash);
   p.y += p.heading.y * 830 * dash + move.y * p.stats.speed * (dt - dash);
   clampBody(p);
+  resolveObstacles(p);
   tickEnemies(state, dt);
   for (const e of state.enemies) {
     if (e.spawnTime > 0 || e.hp <= 0) continue;
@@ -70,6 +72,7 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
     p.y += (distance ? dy / distance : 0) * overlap;
     if (dash < dt) damagePlayer(state, e.damage * (dt - dash));
     clampBody(p);
+    resolveObstacles(p);
   }
   tickCombat(state, dt, dash >= dt);
   collectDrops(state, dt);
@@ -87,7 +90,7 @@ function spawn(state: GameState, kind: EnemyId, x: number, y: number, wave: Wave
   const e: Enemy = { id: state.nextId++, kind, x, y, radius: def.radius, hp: def.hp * wave.hpScale * DIFFICULTIES[state.difficulty].hpScale,
     damage: def.damage * wave.damageScale, speed: def.speed, spawnTime: SPAWN_TELEGRAPH,
     slow: 0, impulse: { x: 0, y: 0 }, chargeHeading: { x: 0, y: 0 }, actionTime: 1.4, chargeTime: 0, chargeTell: 0 };
-  clampBody(e); state.enemies.push(e);
+  clampBody(e); resolveObstacles(e); clampBody(e); state.enemies.push(e);
 }
 function spawnWave(s: GameState, wave: WaveDefinition, dt: number): void {
   if (s.wave === CAMPAIGN_WAVES && s.time === dt) {
@@ -137,8 +140,22 @@ function tickEnemies(s: GameState, dt: number): void {
     const decay = Math.max(0, 1 - 8 * dt);
     e.impulse.x *= decay; e.impulse.y *= decay;
     clampBody(e);
+    if (resolveObstacles(e, contact)) {
+      // Slide along the obstacle face toward the player, committing to a side while in contact
+      // so a near-dead-on approach can't dither at the face centre. Ties break by id.
+      const tx = -contact.y, ty = contact.x;
+      if (!e.slide) {
+        const toward = tx * dx + ty * dy;
+        e.slide = Math.abs(toward) > 1e-6 ? Math.sign(toward) : e.id % 2 ? 1 : -1;
+      }
+      const slide = Math.max(Math.abs(speed), e.speed * 0.5) * 0.9 * dt;
+      e.x += tx * e.slide * slide; e.y += ty * e.slide * slide;
+      clampBody(e);
+      resolveObstacles(e);
+    } else if (e.slide) e.slide = 0;
   }
 }
+const contact: Vec = { x: 0, y: 0 };
 function reward(s: GameState, scrap: number, xp: number): void {
   const p = s.player;
   p.scrap += scrap; p.xp += xp;
