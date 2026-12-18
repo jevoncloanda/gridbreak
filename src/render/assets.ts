@@ -61,6 +61,12 @@ const ENEMY_SPRITES: Record<EnemyId, [Character, Pose | 'stand']> = {
   charger: ['hitman', 'silencer'],
   splitter: ['survivor', 'machine'],
   apex: ['robot', 'machine'],
+  shielder: ['manBrown', 'hold'],
+  marksman: ['hitman', 'silencer'],
+  grenadier: ['survivor', 'machine'],
+  medic: ['manBlue', 'gun'],
+  bomber: ['zombie', 'hold'],
+  suppressor: ['robot', 'machine'],
 };
 
 export const TILES = {
@@ -172,11 +178,11 @@ const tilePath = (id: number) => `Tiles/tile_${String(id).padStart(2, '0')}.png`
  * single source for the loader and for the pruning test that keeps the folder exact.
  */
 export function assetFiles(): string[] {
-  return [
+  return Array.from(new Set([
     ...PLAYER_POSES.map(pose => characterPath('soldier', pose)),
     ...Object.values(ENEMY_SPRITES).map(([who, pose]) => characterPath(who, pose)),
     ...Object.values(TILES).flatMap(ids => ids.map(tilePath)),
-  ];
+  ]));
 }
 
 /** Starts (once) and returns the preload. Never rejects; missing files are counted in `failed`. */

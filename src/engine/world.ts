@@ -1,5 +1,6 @@
 import { MAX_WEAPON_LIMIT, relicBonus } from './data/relics';
 import type { Rect, TemplateKind } from './data/structures';
+import { rollWaveModifier, rollWaveObjective } from './data/twists';
 import type { Body, Enemy, GameState, PickupKind, RelicId, Tier, Vec } from './types';
 import { CELL, hash4, worldFor, type Cell, type Structure, type World } from './worldgen';
 
@@ -364,6 +365,8 @@ function biasedPickup(kind: TemplateKind, roll: number): PickupKind {
 export function spawnWaveFeatures(state: GameState): void {
   state.pickups.length = 0;
   state.barrels.length = 0;
+  state.waveModifier = rollWaveModifier(state.worldSeed, state.wave);
+  state.objective = undefined;
   const world = worldOf(state);
   const px = state.player.x, py = state.player.y;
   const pcx = Math.floor(px / CELL), pcy = Math.floor(py / CELL);
@@ -443,9 +446,10 @@ function relicTierForWave(wave: number, rareBonus: number, roll: number): Tier {
     }
   }
 
-  // 2. Shootable explosive barrels: inside Warehouse bays and outdoor corners (clear of lanes/doorways).
+  // 2. Shootable explosive barrels: inside Warehouse bays and outdoor corners (extra during Volatile Stockpile).
+  const barrelCap = state.waveModifier === 'volatile_stockpile' ? MAX_WAVE_BARRELS + 6 : MAX_WAVE_BARRELS;
   const tryBarrel = (x: number, y: number): boolean => {
-    if (state.barrels.length >= MAX_WAVE_BARRELS) return false;
+    if (state.barrels.length >= barrelCap) return false;
     if (blocked(world, x, y, 42, true) || !navWalkable(world, x, y)) return false;
     if ((x - px) ** 2 + (y - py) ** 2 < 90 ** 2) return false;
     if (state.barrels.some(b => (b.x - x) ** 2 + (b.y - y) ** 2 < 120 ** 2)) return false;
@@ -454,16 +458,17 @@ function relicTierForWave(wave: number, rareBonus: number, roll: number): Tier {
     return true;
   };
 
-  for (let si = 0; si < structures.length && state.barrels.length < MAX_WAVE_BARRELS; si++) {
+  for (let si = 0; si < structures.length && state.barrels.length < barrelCap; si++) {
     const s = structures[si];
-    if (s.kind === 'warehouse') {
+    if (s.kind === 'warehouse' || state.waveModifier === 'volatile_stockpile') {
       const bay = s.rooms.find(rm => rm.name === 'Main bay') ?? s.rooms[0];
       if (bay) {
         const r = bay.rect;
         const w = r.x1 - r.x0 - 160, h = r.y1 - r.y0 - 160;
         if (w > 40 && h > 40) {
           let placed = 0;
-          for (let attempt = 0; attempt < 16 && placed < 2; attempt++) {
+          const targetCount = s.kind === 'warehouse' ? 2 : 1;
+          for (let attempt = 0; attempt < 16 && placed < targetCount; attempt++) {
             const x = r.x0 + 80 + hash4(state.worldSeed, state.wave, si * 41 + attempt, 801) * w;
             const y = r.y0 + 80 + hash4(state.worldSeed, state.wave, si * 41 + attempt, 802) * h;
             if (tryBarrel(x, y)) placed++;
@@ -479,9 +484,39 @@ function relicTierForWave(wave: number, rareBonus: number, roll: number): Tier {
       [s.bounds.x1 + 68, s.bounds.y1 + 68],
     ];
     const pick = Math.floor(hash4(state.worldSeed, state.wave, si, 803) * corners.length);
-    for (let k = 0; k < corners.length; k++) {
+    const maxCorners = state.waveModifier === 'volatile_stockpile' ? 2 : 1;
+    let added = 0;
+    for (let k = 0; k < corners.length && added < maxCorners; k++) {
       const [cx, cy] = corners[(pick + k) % corners.length];
-      if (tryBarrel(cx, cy)) break;
+      if (tryBarrel(cx, cy)) added++;
+    }
+  }
+  if (state.waveModifier === 'volatile_stockpile') {
+    for (let attempt = 0; attempt < 32 && state.barrels.length < barrelCap; attempt++) {
+      const ang = hash4(state.worldSeed, state.wave, attempt, 804) * Math.PI * 2;
+      const dist = 140 + hash4(state.worldSeed, state.wave, attempt, 805) * 760;
+      tryBarrel(px + Math.cos(ang) * dist, py + Math.sin(ang) * dist);
+    }
+  }
+
+  // 3. Optional Mini-Objective (HVT or Supply Flare) anchored inside a reachable landmark room.
+  const objKind = rollWaveObjective(state.worldSeed, state.wave);
+  if (objKind && structures.length) {
+    outer: for (let si = 0; si < structures.length; si++) {
+      const s = structures[si];
+      for (let ri = 0; ri < s.rooms.length; ri++) {
+        const r = s.rooms[(ri + state.wave) % s.rooms.length].rect;
+        const w = r.x1 - r.x0 - inset * 2, h = r.y1 - r.y0 - inset * 2;
+        if (w < 40 || h < 40) continue;
+        for (let attempt = 0; attempt < 12; attempt++) {
+          const x = r.x0 + inset + hash4(state.worldSeed, state.wave, si * 31 + ri * 7 + attempt, 901) * w;
+          const y = r.y0 + inset + hash4(state.worldSeed, state.wave, si * 31 + ri * 7 + attempt, 902) * h;
+          if (blocked(world, x, y, 26, true) || !navWalkable(world, x, y)) continue;
+          const duration = objKind === 'supply_flare' ? 19 : 999;
+          state.objective = { kind: objKind, x, y, timer: duration, maxTimer: duration, completed: false };
+          break outer;
+        }
+      }
     }
   }
 }

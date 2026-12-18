@@ -318,5 +318,27 @@ Verification: typecheck, 18 Vitest tests, the production build, and both Playwri
 - **Verification:** `npx tsc --noEmit` PASS, **73/73 Vitest tests across 12 files PASS** (including new `bosses.test.ts`; 50-run balance: **average wave 9.70, Wave 10 wins 30/50, past Wave 3 50/50**; late-shop excess-Scrap: **Standard 1/185 (0.5%)**, **Hardcore 2/132 (1.5%)**), `npm run build` PASS. Playwright tests updated in `e2e/smoke.spec.ts` (unverified in cloud sandbox due to missing Chromium binary; verify on Cloudflare preview URL). `wrangler.jsonc` and `public/assets/pack/` untouched.
 - **dist/:** 39 files, 222,328 bytes (217.1 KiB), with a 138.50 kB JS bundle and a 25.85 kB CSS bundle.
 
+## Tactical Enemies, Wave Twists, Mini-Objectives & App Icon Refresh
 
+- **6 New Tactical Enemy Archetypes** (`src/engine/data/enemies.ts`, `src/engine/data/waves.ts`, `src/engine/combat.ts`, `src/engine/sim.ts`, `src/render/assets.ts`, `src/render/sprites.ts`):
+  - Reuse existing Kenney sprites in `public/assets/pack/` (zero pack PNGs added/deleted; `assetFiles()` deduplicated to keep the 36-file manifest exact) with procedural Canvas gear overlays (`drawEnemyGear`).
 
+| Enemy | ID | Unlock | HP | Speed | Dmg | Scrap | Role & Mechanics |
+|---|---|---|---:|---:|---:|---:|---|
+| Riot Shielder | `shielder` | Wave 7 | 46 | 62 | 12 | 5 | Directional front ballistic shield (`0.28×` frontal bullet dmg + deflect sparks); vulnerable to flanking, rear fire & blasts |
+| Marksman | `marksman` | Wave 8 | 26 | 68 | 22 | 6 | Holds long sightlines, paints `1.1s` red laser lock (respecting solid walls), fires fast sniper round |
+| Sapper / Grenadier | `grenadier` | Wave 11 (Endless) | 38 | 74 | 18 | 6 | Lobs arcing frag grenades (`1.3s` fuse ring + AoE blast) that can chain-detonate red fuel barrels |
+| Field Medic | `medic` | Wave 12 (Endless) | 34 | 82 | 8 | 6 | Emits visible green heal pulse restoring nearby allies (capped at `maxHp`, ignores bosses) |
+| Breacher Bomber | `bomber` | Wave 13 (Endless) | 28 | 132 | 24 | 5 | Fast rusher with blinking amber/red chest beacon; detonates on contact or death, damaging both player and nearby enemies |
+| LMG Suppressor | `suppressor` | Wave 16 (Endless) | 56 | 54 | 11 | 7 | Anchors sightlines and fires controlled 4-round bursts with crisp muzzle flashes |
+
+- **Rotating Wave Modifiers, Mini-Objectives & Trait-Tagged Elites** (`src/engine/data/twists.ts`, `src/engine/world.ts`, `src/engine/sim.ts`, `src/render/canvas.ts`, `src/render/minimap.ts`, `src/ui/hud.ts`, `src/style.css`):
+  - **Endless Wave Duration Cap:** Capped at `50s` (`ENDLESS_DURATION_CAP = 50`, `<= 55s`).
+  - **Wave Modifiers (Wave 11+ non-boss):** Deterministically rolls 1 twist per wave with a slim 1-line wave-start banner (`.hud-banner`) and compact HUD tag (`.hud-twist`): `Swarm Surge` (`0.78×` enemy HP, denser rushers/splitters/bombers), `Volatile Stockpile` (`+6` extra red barrels across streets & Warehouse lanes), `Dusk` (subtle twilight tint `rgba(14, 22, 42, 0.24)` keeping lasers/rings bright & readable), and `Lockdown` (higher mix of Shielders, Marksmen & Suppressors).
+  - **Optional Mini-Objectives (every 4th non-boss wave, zero fail penalty):** `HVT` (gold-chevron elite officer inside a reachable landmark room → bonus Salvage + guaranteed Tier 2–4 Special Relic, gold diamond on minimap) and `Supply Flare` (`19s` pulsing room beacon → instant Supply Crate or Relic, cyan diamond on minimap).
+  - **Trait-Tagged Elites (Wave 12+):** Orange-chevron elites with 1 trait (`Armored`, `Hasted`, `Reactive` blast on death, or `Regenerating`) paying bonus XP/Salvage.
+- **Tactical Breach Crosshair App Icon & PWA Brand Refresh** (`public/icon.svg`, `public/icon-192.png`, `public/icon-512.png`, `public/apple-touch-icon.png`, `public/manifest.webmanifest`, `index.html`):
+  - Replaced legacy cyan-grid icon with a shaded gunmetal (`#1b1f24`) / olive / amber Breach Crosshair emblem with glowing red center emitter dot (`#ef4444`) and maskable safe-zone padding.
+  - Generated 4× supersampled PNGs via Python Pillow (`1024×1024` → LANCZOS): `icon-192.png` (15.8 kB), `icon-512.png` (40.4 kB), `apple-touch-icon.png` (14.8 kB, opaque gunmetal). Updated `manifest.webmanifest` and `index.html` (`theme_color` / `background_color` `#1b1f24`, relative `./` paths).
+- **Bot & Verification:** Updated `src/engine/bot.ts` for Shielder flanking bias, Marksman laser sidestepping, Grenadier/Mortar ring evasion, and Bomber spacing. `npx tsc --noEmit` PASS, **86/86 Vitest tests across 13 files PASS** (including new `enemies.test.ts`; 50-run balance: **average wave 9.40, Wave 10 wins 17/50, past Wave 3 50/50** in 9.73 s; late-shop excess-Scrap: **Standard 0/170 (0.0%)**, **Hardcore 3/118 (2.5%)**), `npm run build` PASS. Playwright suite updated in `e2e/smoke.spec.ts` (unverified in cloud sandbox due to missing Chromium binary; verify on Cloudflare preview URL). `wrangler.jsonc` and `public/assets/pack/` untouched.
+- **dist/:** 42 files, 305,361 bytes (298.2 KiB), with a 148.65 kB JS bundle (52.34 kB gzip) and a 26.37 kB CSS bundle (6.44 kB gzip).

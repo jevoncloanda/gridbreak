@@ -1,8 +1,9 @@
-import { tickCombat, damagePlayer } from "./combat";
+import { damageBarrelsInRadius, tickCombat, damagePlayer } from "./combat";
 import { bossEncounter, isBossWave } from "./data/bosses";
-import { ENEMIES, CHARGE_TELEGRAPH, SPAWN_TELEGRAPH } from "./data/enemies";
+import { ENEMIES, CHARGE_TELEGRAPH, GRENADE_FUSE, MARKSMAN_LOCK, SPAWN_TELEGRAPH } from "./data/enemies";
 import { DIFFICULTIES, isDifficulty, isStartingWeapon, type StartingWeapon } from './data/difficulty';
 import { BASE_WEAPON_LIMIT, MAX_WEAPON_LIMIT, RELIC_IDS, relicBonus, RELICS } from './data/relics';
+import { ELITE_TRAITS, modifiedRoster } from './data/twists';
 import { CAMPAIGN_WAVES, waveDefinition, waveScrapScale, type WaveDefinition } from "./data/waves";
 import { openShop } from "./shop";
 import { chaseDirection, cullStragglers, lineBlocked, resolveWorld, spawnPoint, spawnWaveFeatures, worldOf } from './world';
@@ -126,12 +127,19 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
   clampBody(state, p);
   tickEnemies(state, dt);
   tickHazards(state, dt, dash >= dt);
+  tickObjective(state, dt);
   // Straggler checks run four times a second; nobody needs frame-exact culling.
   if (Math.floor(state.time * 4) !== Math.floor((state.time - dt) * 4)) cullStragglers(state, 0.25);
   for (const e of state.enemies) {
     if (e.spawnTime > 0 || e.hp <= 0) continue;
     const dx = p.x - e.x, dy = p.y - e.y;
     if (dx * dx + dy * dy >= (p.radius + e.radius) ** 2) continue;
+    if (e.kind === 'bomber') {
+      // Contact detonation: kills bomber (triggering blast in collectDrops) and damages player if not dashing.
+      e.hp = 0;
+      if (dash < dt) damagePlayer(state, e.damage, false);
+      continue;
+    }
     const distance = Math.sqrt(dx * dx + dy * dy);
     const overlap = p.radius + e.radius - distance;
     if (overlap <= 0) continue;
@@ -157,12 +165,20 @@ export const ENTITY_LIMITS = { enemies: 96, projectiles: 512, gems: 192 } as con
 function spawn(state: GameState, kind: EnemyId, x: number, y: number, wave: WaveDefinition): Enemy | undefined {
   if (state.enemies.length >= ENTITY_LIMITS.enemies) return undefined;
   const def = ENEMIES[kind];
-  const hp = def.hp * wave.hpScale * DIFFICULTIES[state.difficulty].hpScale;
+  const swarmMult = state.waveModifier === 'swarm_surge' && kind !== 'apex' ? 0.78 : 1;
+  const hp = def.hp * wave.hpScale * DIFFICULTIES[state.difficulty].hpScale * swarmMult;
   const e: Enemy = {
     id: state.nextId++, kind, x, y, radius: def.radius, hp, maxHp: hp,
     damage: def.damage * wave.damageScale, speed: def.speed, spawnTime: SPAWN_TELEGRAPH,
     slow: 0, impulse: { x: 0, y: 0 }, chargeHeading: { x: 0, y: 0 }, actionTime: 1.4, chargeTime: 0, chargeTell: 0,
   };
+  // Wave 12+ occasional Trait-Tagged Elite (~12% on standard enemies).
+  if (state.wave >= 12 && kind !== 'apex' && state.rng.next() < 0.12) {
+    const trait = ELITE_TRAITS[Math.floor(state.rng.next() * ELITE_TRAITS.length)];
+    e.eliteTrait = trait;
+    if (trait === 'armored') { e.hp *= 1.45; e.maxHp = e.hp; }
+    else if (trait === 'hasted') e.speed *= 1.25;
+  }
   clampBody(state, e);
   state.enemies.push(e);
   return e;
@@ -200,11 +216,24 @@ function spawnWave(s: GameState, wave: WaveDefinition, dt: number): void {
   if (isBossWave(s.wave) && !s.bossSpawned && !s.bossDefeated && s.time <= dt + 1e-6) {
     spawnBossWave(s, wave);
   }
+  // Spawn optional HVT officer inside its landmark room at wave start.
+  if (s.objective?.kind === 'hvt' && !s.objective.completed && !s.objective.targetId && s.time <= dt + 1e-6) {
+    const hvt = spawn(s, 'brute', s.objective.x, s.objective.y, wave);
+    if (hvt) {
+      hvt.isHvt = true;
+      hvt.hp *= 1.65;
+      hvt.maxHp = hvt.hp;
+      hvt.speed *= 1.1;
+      hvt.spawnTime = 0.2;
+      s.objective.targetId = hvt.id;
+    }
+  }
   if (s.time >= (s.waveDurationOverride ?? wave.duration)) return;
   s.spawnClock -= dt;
   if (s.spawnClock > 0) return;
   s.spawnClock += wave.interval / DIFFICULTIES[s.difficulty].spawnRate;
-  const kind = wave.roster[Math.floor(s.rng.next() * wave.roster.length)];
+  const roster = modifiedRoster(wave.roster, s.wave, s.waveModifier);
+  const kind = roster[Math.floor(s.rng.next() * roster.length)];
   spawnPoint(s, ENEMIES[kind].radius, spawnAt);
   spawn(s, kind, spawnAt.x, spawnAt.y, wave);
 }
@@ -218,6 +247,9 @@ function tickEnemies(s: GameState, dt: number): void {
   for (const e of s.enemies) {
     if (e.hp <= 0) continue;
     if (e.spawnTime > 0) { e.spawnTime = Math.max(0, e.spawnTime - dt); continue; }
+    if (e.eliteTrait === 'regenerating' && e.maxHp && e.hp < e.maxHp) {
+      e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.03 * dt);
+    }
     const dx = p.x - e.x, dy = p.y - e.y, dist = Math.sqrt(dx * dx + dy * dy);
     chaseDirection(s, e, chase);
     let dir: Vec = { x: chase.x, y: chase.y };
@@ -227,9 +259,13 @@ function tickEnemies(s: GameState, dt: number): void {
     const hasMod = (m: 'armored' | 'hasted' | 'incendiary' | 'reinforced') => Boolean(e.bossModifiers?.includes(m));
     const cdScale = hasMod('hasted') ? 0.78 : 1;
 
-    const ranged = e.kind === 'spitter' || e.kind === 'apex' || e.kind === 'charger';
-    const sight = ranged && dist < 640 && (e.actionTime - dt <= 0 || (e.kind === 'spitter' && dist < 285))
-      && !lineBlocked(world, e.x, e.y, p.x, p.y);
+    const ranged = e.kind === 'spitter' || e.kind === 'apex' || e.kind === 'charger'
+      || e.kind === 'marksman' || e.kind === 'suppressor';
+    const needSight = e.actionTime - dt <= 0
+      || (e.kind === 'spitter' && dist < 285)
+      || (e.kind === 'marksman' && (e.laserTime ?? 0) > 0)
+      || (e.kind === 'suppressor' && (e.burstLeft ?? 0) > 0);
+    const sight = ranged && dist < 640 && needSight && !lineBlocked(world, e.x, e.y, p.x, p.y);
     const aim = dist ? { x: dx / dist, y: dy / dist } : { x: 0, y: 0 };
     let speed = e.speed;
     if (e.rallyTime && e.rallyTime > 0) { speed *= 1.25; e.rallyTime = Math.max(0, e.rallyTime - dt); }
@@ -253,6 +289,75 @@ function tickEnemies(s: GameState, dt: number): void {
           s.hazards.push({ id: s.nextId++, kind: 'mortar', x: p.x, y: p.y, radius: 66, timer: 1.15, maxTimer: 1.15, damage: e.damage * 0.7 });
         }
       }
+    } else if (e.kind === 'marksman') {
+      if ((e.laserTime ?? 0) > 0) {
+        if (!sight) {
+          // Solid wall broke LOS: cancel laser lock cleanly.
+          e.laserTime = 0;
+          e.actionTime = 0.8;
+        } else {
+          speed = 0;
+          e.laserHeading = aim;
+          e.laserTime = Math.max(0, (e.laserTime ?? 0) - dt);
+          if (e.laserTime === 0) {
+            e.actionTime = 2.4;
+            if (s.projectiles.length < ENTITY_LIMITS.projectiles) {
+              s.projectiles.push({
+                x: e.x, y: e.y, radius: 4.5,
+                velocity: { x: aim.x * 760, y: aim.y * 760 }, damage: e.damage, life: 1.4,
+                pierce: 0, slow: 0, hostile: true, hit: [],
+              });
+            }
+          }
+        }
+      } else if (dist < 560 && e.actionTime <= 0 && sight) {
+        e.laserTime = MARKSMAN_LOCK;
+        e.laserHeading = aim;
+        speed = 0;
+      }
+    } else if (e.kind === 'grenadier') {
+      if (dist < 460 && e.actionTime <= 0) {
+        e.actionTime = 3.1;
+        s.hazards.push({
+          id: s.nextId++, kind: 'grenade',
+          x: p.x, y: p.y, radius: 68, timer: GRENADE_FUSE, maxTimer: GRENADE_FUSE, damage: e.damage,
+        });
+      }
+    } else if (e.kind === 'medic') {
+      if (e.actionTime <= 0) {
+        e.actionTime = 1.8;
+        s.hazards.push({ id: s.nextId++, kind: 'heal', x: e.x, y: e.y, radius: 175, timer: 0.65, maxTimer: 0.65, damage: 0 });
+        for (const ally of s.enemies) {
+          if (ally === e || ally.kind === 'apex' || ally.hp <= 0 || ally.spawnTime > 0 || !ally.maxHp) continue;
+          if ((ally.x - e.x) ** 2 + (ally.y - e.y) ** 2 <= 175 ** 2) {
+            const heal = Math.min(35, Math.round(ally.maxHp * 0.12));
+            ally.hp = Math.min(ally.maxHp, ally.hp + heal);
+          }
+        }
+      }
+    } else if (e.kind === 'suppressor') {
+      if ((e.burstLeft ?? 0) > 0) {
+        speed = 0;
+        e.burstClock = (e.burstClock ?? 0) - dt;
+        if (e.burstClock <= 0) {
+          e.burstLeft = (e.burstLeft ?? 1) - 1;
+          e.burstClock = 0.11;
+          if (sight && s.projectiles.length < ENTITY_LIMITS.projectiles) {
+            const spread = (s.rng.next() - 0.5) * 0.12;
+            const a = Math.atan2(aim.y, aim.x) + spread;
+            s.projectiles.push({
+              x: e.x, y: e.y, radius: 5,
+              velocity: { x: Math.cos(a) * 370, y: Math.sin(a) * 370 }, damage: e.damage, life: 1.8,
+              pierce: 0, slow: 0, hostile: true, hit: [],
+            });
+          }
+          if (!e.burstLeft) e.actionTime = 2.3;
+        }
+      } else if (dist < 520 && e.actionTime <= 0 && sight) {
+        e.burstLeft = 4;
+        e.burstClock = 0.08;
+        speed = 0;
+      }
     } else if (isMortar) {
       if (dist < 620 && e.actionTime <= 0) {
         e.actionTime = 2.1 * cdScale;
@@ -270,7 +375,6 @@ function tickEnemies(s: GameState, dt: number): void {
     } else if (isPackmaster) {
       if (e.actionTime <= 0) {
         e.actionTime = 3.2 * cdScale;
-        // Rally aura speeds nearby allies and summons a small flank squad.
         s.hazards.push({ id: s.nextId++, kind: 'rally', x: e.x, y: e.y, radius: 220, timer: 0.75, maxTimer: 0.75, damage: 0 });
         for (const ally of s.enemies) {
           if (ally === e || ally.hp <= 0 || ally.spawnTime > 0) continue;
@@ -323,15 +427,36 @@ function tickHazards(s: GameState, dt: number, invulnerable: boolean): void {
   for (const h of s.hazards) {
     h.timer -= dt;
     if (h.timer > 0) { s.hazards[kept++] = h; continue; }
-    if (h.kind === 'mortar') {
+    if (h.kind === 'mortar' || h.kind === 'grenade') {
       const dx = p.x - h.x, dy = p.y - h.y;
       if (dx * dx + dy * dy <= (h.radius + p.radius) ** 2) {
         damagePlayer(s, h.damage, invulnerable);
       }
+      if (h.kind === 'grenade') damageBarrelsInRadius(s, h.x, h.y, h.radius + 16, 30);
       s.events?.push({ type: 'barrel_boom', x: h.x, y: h.y, radius: h.radius });
     }
   }
   s.hazards.length = kept;
+}
+
+function tickObjective(s: GameState, dt: number): void {
+  const obj = s.objective;
+  if (!obj || obj.completed) return;
+  if (obj.kind === 'supply_flare') {
+    obj.timer = Math.max(0, obj.timer - dt);
+    if (obj.timer === 0) { s.objective = undefined; return; }
+    const dx = s.player.x - obj.x, dy = s.player.y - obj.y;
+    if (dx * dx + dy * dy <= 46 ** 2) {
+      obj.completed = true;
+      const grantRelic = s.wave >= 8 && s.rng.next() < 0.5;
+      if (grantRelic) {
+        dropSpecialRelic(s, obj.x, obj.y, 2);
+      } else {
+        s.pickups.push({ id: s.wave * 1000 + s.pickups.length + 1, kind: 'supply_crate', x: obj.x, y: obj.y, radius: 13 });
+      }
+      s.events?.push({ type: 'pickup', kind: 'supply_crate', x: obj.x, y: obj.y, text: 'FLARE SECURED!' });
+    }
+  }
 }
 
 const contact: Vec = { x: 0, y: 0 };
@@ -343,7 +468,7 @@ function reward(s: GameState, scrap: number, xp: number): void {
   while (p.xp >= 8 + p.level * 5) { p.xp -= 8 + p.level * 5; p.level++; s.shop.pendingLevels++; s.events?.push({ type: 'level' }); }
 }
 
-function dropBossRelic(s: GameState, x: number, y: number): void {
+function dropSpecialRelic(s: GameState, x: number, y: number, minTier: Tier = 3): void {
   const p = s.player;
   const needSling = p.maxWeaponSlots < MAX_WEAPON_LIMIT;
   let relic: RelicId;
@@ -353,7 +478,7 @@ function dropBossRelic(s: GameState, x: number, y: number): void {
     const pool = RELIC_IDS.filter(id => id !== 'sling');
     relic = pool[Math.floor(s.rng.next() * pool.length)];
   }
-  const tier: Tier = relic === 'sling' ? 1 : (s.wave >= 20 || s.rng.next() < 0.4 ? 4 : 3);
+  const tier: Tier = relic === 'sling' ? 1 : (s.wave >= 20 || s.rng.next() < 0.4 ? 4 : Math.max(minTier, 3) as Tier);
   s.pickups.push({ id: s.wave * 1000 + s.pickups.length + 1, kind: 'relic', relic, tier, x, y, radius: 15 });
 }
 
@@ -363,26 +488,55 @@ function collectDrops(s: GameState, dt: number): void {
   let alive = 0;
   let splitters: Enemy[] | undefined;
   let bossKills: Enemy[] | undefined;
+  let blasters: Enemy[] | undefined;
   const initial = s.enemies.length;
   for (let i = 0; i < initial; i++) {
     const e = s.enemies[i];
     if (e.hp > 0) { s.enemies[alive++] = e; continue; }
     s.events?.push({ type: 'kill', kind: e.kind, x: e.x, y: e.y });
     s.kills++;
-    const def = ENEMIES[e.kind], scrap = killScrap(s, e.kind);
-    if (s.gems.length < ENTITY_LIMITS.gems) s.gems.push({ x: e.x, y: e.y, radius: 5, scrap, xp: def.xp });
-    else reward(s, scrap, def.xp);
+    const def = ENEMIES[e.kind];
+    const eliteBonusScrap = e.eliteTrait ? 2 : 0;
+    const eliteBonusXp = e.eliteTrait ? 3 : 0;
+    const scrap = killScrap(s, e.kind) + eliteBonusScrap;
+    if (s.gems.length < ENTITY_LIMITS.gems) s.gems.push({ x: e.x, y: e.y, radius: 5, scrap, xp: def.xp + eliteBonusXp });
+    else reward(s, scrap, def.xp + eliteBonusXp);
     if (e.kind === 'apex') (bossKills ??= []).push(e);
-    if (e.kind === "splitter") (splitters ??= []).push(e);
+    if (e.kind === 'splitter') (splitters ??= []).push(e);
+    if (e.kind === 'bomber' || e.eliteTrait === 'reactive') (blasters ??= []).push(e);
+    if (e.isHvt && s.objective?.kind === 'hvt' && !s.objective.completed) {
+      s.objective.completed = true;
+      const bonus = Math.round(5 + s.wave * 0.5);
+      p.scrap += bonus;
+      dropSpecialRelic(s, e.x, e.y, 2);
+      s.events?.push({ type: 'pickup', kind: 'relic', x: e.x, y: e.y, text: `HVT DOWN +${bonus}` });
+    }
   }
-  // Compact first so splitting can safely append children without overriding unprocessed enemies.
+  // Compact first so splitting and blasts operate cleanly on live enemies.
   s.enemies.length = alive;
+  if (blasters) {
+    const blastDmg = Math.round(32 + s.wave * 6);
+    const blastR = 96;
+    for (const b of blasters) {
+      for (const ally of s.enemies) {
+        if (ally.hp <= 0 || ally.spawnTime > 0) continue;
+        const dx = ally.x - b.x, dy = ally.y - b.y;
+        if (dx * dx + dy * dy <= (blastR + ally.radius) ** 2) ally.hp -= blastDmg;
+      }
+      const pdx = p.x - b.x, pdy = p.y - b.y;
+      if (pdx * pdx + pdy * pdy <= (blastR * 0.72 + p.radius) ** 2) {
+        damagePlayer(s, b.damage * 0.75, p.dashTime > 0);
+      }
+      damageBarrelsInRadius(s, b.x, b.y, blastR, 30);
+      s.events?.push({ type: 'barrel_boom', x: b.x, y: b.y, radius: blastR });
+    }
+  }
   if (bossKills) {
     const remainingBosses = s.enemies.some(e => e.kind === 'apex' && e.hp > 0);
     if (!remainingBosses) {
       s.bossDefeated = true;
       const last = bossKills[bossKills.length - 1];
-      dropBossRelic(s, last.x, last.y);
+      dropSpecialRelic(s, last.x, last.y, 3);
     }
   }
   if (splitters) for (const e of splitters) for (const offset of [-15, 15]) spawn(s, 'swarmer', e.x + offset, e.y, waveDefinition(s.wave));
@@ -454,6 +608,8 @@ function finishWave(s: GameState): void {
   }
   // Interior pickups are manual-only: never auto-vacuumed at wave end.
   s.gems.length = s.enemies.length = s.projectiles.length = s.pickups.length = s.barrels.length = s.hazards.length = 0;
+  s.objective = undefined;
+  s.waveModifier = undefined;
   if (s.wave === CAMPAIGN_WAVES) { s.won = true; s.phase = 'victory'; }
   else openShop(s);
 }

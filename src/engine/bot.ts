@@ -26,20 +26,52 @@ function steer(s: GameState, want: Vec): Vec {
 
 export function botInput(s: GameState): InputSnapshot {
   const p = s.player;
-  // Flee the sum of nearby threats, weighted toward the closest, instead of only the nearest.
-  let nearest = Infinity, dx = 0, dy = 0;
+  // Flee the sum of nearby threats, weighted toward the closest, with tactical biases.
+  let nearest = Infinity, dx = 0, dy = 0, urgentDash = false;
   for (const e of s.enemies) {
     if (e.spawnTime > 0) continue;
     const x = p.x - e.x, y = p.y - e.y, d2 = x * x + y * y;
     nearest = Math.min(nearest, d2);
-    if (d2 > 150 ** 2) continue;
-    const w = 1 / Math.max(1, d2);
+    // Dodge active Marksman laser sightlines by stepping perpendicular to the beam.
+    if (e.kind === 'marksman' && (e.laserTime ?? 0) > 0 && e.laserHeading) {
+      const lx = e.laserHeading.x, ly = e.laserHeading.y;
+      const along = x * lx + y * ly;
+      if (along > 0 && along < 520) {
+        const perp = x * -ly + y * lx;
+        if (Math.abs(perp) < 38) {
+          const side = perp >= 0 ? 1 : -1;
+          dx += -ly * side * 0.08;
+          dy += lx * side * 0.08;
+          if ((e.laserTime ?? 0) < 0.3 && Math.abs(perp) < 22) urgentDash = true;
+        }
+      }
+    }
+    const threatRange = e.kind === 'bomber' ? 185 : 150;
+    if (d2 > threatRange * threatRange) continue;
+    const w = (e.kind === 'bomber' ? 1.8 : 1) / Math.max(1, d2);
     dx += x * w; dy += y * w;
+    // Slight flanking bias around Riot Shielders to get past their frontal arc.
+    if (e.kind === 'shielder' && d2 > 50 ** 2) {
+      dx += -y * w * 0.45;
+      dy += x * w * 0.45;
+    }
+  }
+  // Evade active grenade / mortar impact rings.
+  for (const h of s.hazards) {
+    if (h.kind !== 'grenade' && h.kind !== 'mortar') continue;
+    const x = p.x - h.x, y = p.y - h.y, d2 = x * x + y * y;
+    const avoidR = h.radius + 24;
+    if (d2 < avoidR * avoidR) {
+      const d = Math.hypot(x, y) || 1;
+      dx += (x / d) * 0.14;
+      dy += (y / d) * 0.14;
+      if (h.timer < 0.35 && d2 < h.radius * h.radius) urgentDash = true;
+    }
   }
   let move = direction(dx, dy);
-  const boss = s.wave === 10 && !s.bossDefeated ? s.enemies.find(e => e.kind === 'apex' && e.spawnTime <= 0) : undefined;
+  const boss = s.wave % 5 === 0 && s.wave >= 10 && !s.bossDefeated ? s.enemies.find(e => e.kind === 'apex' && e.spawnTime <= 0) : undefined;
   if (!dx && !dy && s.pickups.length && nearest > 95 ** 2) {
-    // Opportunistically step toward nearby Medkits when below 60% HP, or Overclock/Caches when safe.
+    // Opportunistically step toward nearby Medkits when below 60% HP, or Overclock/Caches/Relics when safe.
     const wantHeal = p.hp < p.stats.maxHp * 0.6;
     let bestD = Infinity, targetX = 0, targetY = 0;
     for (const item of s.pickups) {
@@ -51,7 +83,7 @@ export function botInput(s: GameState): InputSnapshot {
     if (bestD < Infinity) move = direction(targetX - p.x, targetY - p.y);
   }
   if (!move.x && !move.y && boss) {
-    // Close to firing range of the Juggernaut, then strafe around it.
+    // Close to firing range of the boss, then strafe around it.
     const x = boss.x - p.x, y = boss.y - p.y;
     move = x * x + y * y > 220 ** 2 ? direction(x, y) : direction(-y, x);
   } else if (!move.x && !move.y) {
@@ -59,7 +91,7 @@ export function botInput(s: GameState): InputSnapshot {
     const home = worldOf(s).start, x = home.x - p.x, y = home.y - p.y;
     move = x * x + y * y > 60 ** 2 ? direction(x, y) : { x: 0, y: 0 };
   }
-  return { move: steer(s, move), dash: nearest < 34 ** 2 };
+  return { move: steer(s, move), dash: urgentDash || nearest < 34 ** 2 };
 }
 export function botShop(s: GameState): void {
   while (s.shop.picks.length && chooseUpgrade(s, 0)) { /* resolve each earned level */ }

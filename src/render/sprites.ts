@@ -1,8 +1,8 @@
 /// <reference lib="dom" />
 
-import { CHARGE_TELEGRAPH, SPAWN_TELEGRAPH } from '../engine/data/enemies';
+import { CHARGE_TELEGRAPH, MARKSMAN_LOCK, SPAWN_TELEGRAPH } from '../engine/data/enemies';
 import { RELIC_TIER_COLOR } from '../engine/data/relics';
-import type { Barrel, Enemy, EnemyId, Gem, Hazard, Pickup, Player, Projectile, Tier, Weapon, WeaponId } from '../engine/types';
+import type { Barrel, Enemy, EnemyId, Gem, Hazard, Pickup, Player, Projectile, Tier, WaveObjective, Weapon, WeaponId } from '../engine/types';
 import type { Sprite } from './assets';
 
 type Context = CanvasRenderingContext2D;
@@ -16,6 +16,12 @@ export const ENEMY_STYLE: Record<EnemyId, { sides: number; color: string }> = {
   charger: { sides: 3, color: '#ffe170' },
   splitter: { sides: 6, color: '#ef83dd' },
   apex: { sides: 8, color: '#ff566e' },
+  shielder: { sides: 4, color: '#60a5fa' },
+  marksman: { sides: 3, color: '#f87171' },
+  grenadier: { sides: 5, color: '#fb923c' },
+  medic: { sides: 6, color: '#4ade80' },
+  bomber: { sides: 4, color: '#fbbf24' },
+  suppressor: { sides: 6, color: '#a78bfa' },
 };
 export const WEAPON_COLOR: Record<WeaponId, string> = {
   // Matte accent per firearm, used for UI trim and tier art.
@@ -771,41 +777,157 @@ export function drawPickup(ctx: Context, item: Pickup, time: number): void {
   ctx.restore();
 }
 
-/** Draws Mortar Chief delayed red impact rings and Packmaster rally aura pulses. */
+/** Draws Mortar/Grenade impact rings, Packmaster rally pulses, and Medic heal pulses. */
 export function drawHazard(ctx: Context, hazard: Hazard, time: number): void {
   const progress = 1 - Math.max(0, Math.min(1, hazard.timer / Math.max(0.01, hazard.maxTimer)));
   ctx.save();
   ctx.translate(hazard.x, hazard.y);
-  if (hazard.kind === 'mortar') {
+  if (hazard.kind === 'mortar' || hazard.kind === 'grenade') {
     const r = hazard.radius;
+    const isGrenade = hazard.kind === 'grenade';
     ring(ctx, 0, 0, r);
-    ctx.fillStyle = `rgba(255, 58, 74, ${0.14 + progress * 0.24})`;
+    ctx.fillStyle = isGrenade
+      ? `rgba(251, 146, 60, ${0.15 + progress * 0.25})`
+      : `rgba(255, 58, 74, ${0.14 + progress * 0.24})`;
     ctx.fill();
     ctx.lineWidth = 5;
     ctx.strokeStyle = 'rgba(10, 12, 16, 0.72)';
     ctx.stroke();
     ctx.lineWidth = 2.4;
-    ctx.strokeStyle = '#ff5268';
+    ctx.strokeStyle = isGrenade ? '#fb923c' : '#ff5268';
     ctx.stroke();
-    // Expanding inner countdown ring
     ring(ctx, 0, 0, Math.max(4, r * progress));
     ctx.lineWidth = 2.2;
-    ctx.strokeStyle = Math.sin(time * 30) > 0 ? '#ffd0d6' : '#ff6b7d';
+    ctx.strokeStyle = Math.sin(time * 30) > 0 ? '#ffd0d6' : (isGrenade ? '#fdba74' : '#ff6b7d');
     ctx.stroke();
-    // Center crosshair
     ctx.beginPath();
     ctx.moveTo(-7, 0); ctx.lineTo(7, 0);
     ctx.moveTo(0, -7); ctx.lineTo(0, 7);
     ctx.lineWidth = 2;
-    ctx.strokeStyle = '#ff5268';
+    ctx.strokeStyle = isGrenade ? '#fb923c' : '#ff5268';
+    ctx.stroke();
+  } else if (hazard.kind === 'heal') {
+    ring(ctx, 0, 0, hazard.radius * (0.2 + progress * 0.8));
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = `rgba(74, 222, 128, ${(1 - progress) * 0.85})`;
     ctx.stroke();
   } else {
-    // Packmaster rally aura pulse
     ring(ctx, 0, 0, hazard.radius * (0.25 + progress * 0.75));
     ctx.lineWidth = 3.5;
     ctx.strokeStyle = `rgba(192, 132, 252, ${(1 - progress) * 0.85})`;
     ctx.stroke();
   }
+  ctx.restore();
+}
+
+/** Procedural tactical gear overlays for the 6 new enemy archetypes plus Elite/HVT chevrons. */
+export function drawEnemyGear(ctx: Context, enemy: Enemy, angle: number, time: number): void {
+  const { kind, x, y, radius } = enemy;
+  const hasOverlay = kind === 'shielder' || kind === 'marksman' || kind === 'grenadier'
+    || kind === 'medic' || kind === 'bomber' || kind === 'suppressor'
+    || Boolean(enemy.eliteTrait) || Boolean(enemy.isHvt);
+  if (!hasOverlay) return;
+
+  ctx.save();
+  ctx.translate(x, y);
+  if (kind === 'marksman' && (enemy.laserTime ?? 0) > 0 && enemy.laserHeading) {
+    // Crisp red laser sightline locking onto player while LOS holds.
+    const lockProgress = 1 - Math.min(1, (enemy.laserTime ?? 0) / MARKSMAN_LOCK);
+    const lx = enemy.laserHeading.x * 560, ly = enemy.laserHeading.y * 560;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(lx, ly);
+    ctx.lineWidth = 1.6 + lockProgress * 1.4;
+    ctx.strokeStyle = `rgba(255, 52, 72, ${0.42 + lockProgress * 0.5})`;
+    ctx.stroke();
+  }
+
+  ctx.rotate(angle);
+  switch (kind) {
+    case 'shielder':
+      // Directional front ballistic riot shield arc.
+      ctx.beginPath();
+      ctx.arc(0, 0, radius + 3.5, -1.05, 1.05);
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = '#1e293b';
+      ctx.stroke();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#94a3b8';
+      ctx.stroke();
+      break;
+    case 'medic':
+      // White/green medical cross pack on torso.
+      ctx.fillStyle = '#eef2f1';
+      ctx.fillRect(-7, -5.5, 9, 11);
+      ctx.fillStyle = '#16a34a';
+      ctx.fillRect(-4, -4, 3, 8);
+      ctx.fillRect(-6.5, -1.5, 8, 3);
+      break;
+    case 'bomber': {
+      // Blinking amber/red chest beacon.
+      const blink = Math.sin(time * 26) > 0;
+      ctx.fillStyle = blink ? '#ff4d3d' : '#fbbf24';
+      ring(ctx, 2, 0, blink ? 5.2 : 3.8);
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#14181c';
+      ctx.stroke();
+      break;
+    }
+    case 'grenadier':
+      // Olive/amber grenade bandolier.
+      ctx.fillStyle = '#3f4b32';
+      ctx.fillRect(-5, -8, 6, 16);
+      ctx.fillStyle = '#fb923c';
+      ctx.fillRect(-3.5, -6, 3, 3.2);
+      ctx.fillRect(-3.5, -1.6, 3, 3.2);
+      ctx.fillRect(-3.5, 2.8, 3, 3.2);
+      break;
+    case 'suppressor':
+      // Heavy LMG barrel shroud + side ammo box.
+      ctx.fillStyle = '#272c33';
+      ctx.fillRect(4, -2.6, 17, 5.2);
+      ctx.fillStyle = '#a78bfa';
+      ctx.fillRect(8, -1.2, 10, 2.4);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(3, 2.8, 7, 5);
+      break;
+  }
+
+  // Crisp gold/orange chevron above HVT or Trait-Tagged Elite.
+  if (enemy.isHvt || enemy.eliteTrait) {
+    ctx.rotate(-angle);
+    ctx.translate(0, -radius - 9);
+    ctx.beginPath();
+    ctx.moveTo(-6, 3); ctx.lineTo(0, -4); ctx.lineTo(6, 3);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#10141a';
+    ctx.stroke();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = enemy.isHvt ? '#facc15' : '#fb923c';
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Draws the pulsing Supply Flare mini-objective beacon inside a landmark room. */
+export function drawObjective(ctx: Context, obj: WaveObjective, time: number): void {
+  if (obj.completed || obj.kind !== 'supply_flare') return;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 7);
+  ctx.save();
+  ctx.translate(obj.x, obj.y);
+  ring(ctx, 0, 0, 26 + pulse * 10);
+  ctx.fillStyle = `rgba(56, 189, 248, ${0.12 + pulse * 0.14})`;
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = '#38bdf8';
+  ctx.setLineDash([7, 5]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Inner amber flare core
+  ring(ctx, 0, 0, 7 + pulse * 2.5);
+  ctx.fillStyle = '#fbbf24';
+  ctx.fill();
   ctx.restore();
 }
 

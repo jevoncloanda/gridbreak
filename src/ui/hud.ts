@@ -1,4 +1,5 @@
 import { isBossWave } from '../engine/data/bosses';
+import { WAVE_MODIFIERS } from '../engine/data/twists';
 import { waveDefinition } from '../engine/data/waves';
 import { DASH_COOLDOWN, enemyMaxHp } from '../engine/sim';
 import type { GameState } from '../engine/types';
@@ -23,6 +24,8 @@ export class Hud {
   private readonly clock: HTMLElement;
   private readonly scrap: HTMLElement;
   private readonly buff: HTMLElement;
+  private readonly twist: HTMLElement;
+  private readonly banner: HTMLElement;
   private readonly zone: HTMLElement;
   private readonly muteButton: HTMLButtonElement;
   private readonly bossRoot: HTMLElement;
@@ -45,6 +48,7 @@ export class Hud {
         <div class="hud-chips">
           <p class="hud-scrap"><img src="${SCRAP_ICON}" alt="" width="18" height="18"><span data-hud="scrap"></span></p>
           <p class="hud-buff" data-hud="buff" hidden></p>
+          <p class="hud-twist" data-hud="twist" hidden></p>
         </div>
       </div>
       <div class="hud-clock" data-hud="clock"><span data-hud="wave"></span><span data-hud="time"></span></div>
@@ -54,6 +58,7 @@ export class Hud {
           <button type="button" class="icon-button" data-hud="mute" aria-label="Mute audio"></button>
         </div>
       </div>
+      <p class="hud-banner" data-hud="banner" hidden></p>
       <p class="hud-zone" data-hud="zone" hidden></p>`;
     const get = <T extends HTMLElement = HTMLElement>(key: string) => root.querySelector<T>(`[data-hud="${key}"]`)!;
     this.wave = get('wave');
@@ -61,6 +66,8 @@ export class Hud {
     this.clock = get('clock');
     this.scrap = get('scrap');
     this.buff = get('buff');
+    this.twist = get('twist');
+    this.banner = get('banner');
     this.zone = get('zone');
     this.muteButton = get('mute');
     get<HTMLButtonElement>('pause').onclick = actions.pause;
@@ -90,6 +97,18 @@ export class Hud {
     const oc = player.overclockTime;
     this.buff.hidden = oc <= 0;
     if (oc > 0) text(this.buff, `OVERCLOCK ${oc.toFixed(1)}s`);
+
+    const mod = state.waveModifier ? WAVE_MODIFIERS[state.waveModifier] : undefined;
+    const obj = state.objective && !state.objective.completed ? state.objective : undefined;
+    const twistLabel = mod ? mod.name.toUpperCase()
+      : obj ? (obj.kind === 'hvt' ? 'HVT ACTIVE' : `FLARE ${Math.ceil(obj.timer)}s`)
+      : '';
+    this.twist.hidden = !twistLabel;
+    if (twistLabel) text(this.twist, twistLabel);
+
+    const showBanner = Boolean(mod && state.time < 3.4);
+    this.banner.hidden = !showBanner;
+    if (showBanner && mod) text(this.banner, `${mod.name.toUpperCase()} — ${mod.blurb}`);
 
     const label = landmarkAt(state);
     if (label && label !== this.lastZone) {
