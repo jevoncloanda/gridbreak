@@ -1,55 +1,105 @@
 # GRIDBREAK
 
-A top-down arena survivor for desktop and mobile browsers. Survive ten waves, spend Scrap between waves, and defeat the Apex Core. Everything runs client-side: TypeScript, Canvas 2D, and Web Audio synthesis.
+GRIDBREAK is a top-down arena survival game that runs in the browser on desktop and mobile. Survive ten waves, spend Scrap between waves to build your loadout, and defeat the Apex Core. After a win you can keep going in Endless mode.
 
-## Controls
+The game runs entirely on your device. It has no server, account or tracking. It is written in TypeScript, draws with Canvas 2D, and makes its sound effects with the Web Audio API.
+
+## Quick start
+
+You need [Git](https://git-scm.com/) and [Node.js](https://nodejs.org/) version 20.19 or later (Node 22 LTS or newer is recommended). npm comes with Node.
+
+```sh
+git clone https://github.com/jevoncloanda/gridbreak.git
+cd gridbreak
+npm ci
+npm run dev
+```
+
+Open the address that `npm run dev` prints, usually <http://localhost:5173>, and press Play.
+
+`npm ci` installs the exact dependency versions recorded in `package-lock.json`. If it fails, for example because you changed `package.json`, use `npm install` instead.
+
+## How to play
+
+Your weapons fire automatically at the nearest enemy, so you only need to move, dash and choose upgrades. Each wave lasts a set time. Survive until the timer runs out to reach the Supply Depot. On Wave 10 you must also destroy the Apex Core before overtime runs out.
 
 | Action | Keyboard | Touch |
 |---|---|---|
 | Move | WASD or arrow keys | Drag on the left side of the screen |
-| Dash | Space or Shift | Dash button |
+| Dash (brief invulnerability) | Space or Shift | Dash button |
 | Pause | Esc or P | Pause button |
-| Supply Depot: pick an upgrade | 1 to 3 | Tap Choose |
-| Supply Depot: buy an offer | 1 to 4 (once upgrades are picked) | Tap Buy |
+| Supply Depot: pick a level-up upgrade | 1, 2 or 3 | Tap Choose |
+| Supply Depot: buy an offer | 1 to 4, once level-ups are picked | Tap Buy |
 | Supply Depot: reroll | R | Tap Reroll |
-| Supply Depot: start next wave | Enter | Tap Start Wave |
+| Supply Depot: start the next wave | Enter | Tap Start Wave |
 
-On the title screen, pick a starting weapon (Pulse Pistol, Scattergun, Arc Blade or Rail Lance) and a difficulty. Hardcore gives enemies 35% more HP and spawns them 20% more often, which also brings about 20% more Scrap per wave. Lifetime runs, victories, kills and the best wave per difficulty are saved in `localStorage`.
+**Before a run**, choose a starting weapon (Pulse Pistol, Scattergun, Arc Blade or Rail Lance) and a difficulty. Hardcore gives enemies 35% more HP and spawns 20% more of them, which also means about 20% more Scrap per wave.
 
-In the Supply Depot you can also sell an equipped weapon (press Sell, then Confirm sell) for a fixed refund, overcharge a weapon up one tier, and repair 35% of your hull. Prices rise each wave. Cover blocks and pillars stop enemy shots, while your own shots pass over them.
+**In the Supply Depot** you can:
 
-## Development
+- Buy weapons and passive modules. Buying a weapon that matches one you have at the same tier merges them into the next tier, up to Tier 4.
+- Lock the current offers to keep them for the next shop.
+- Overcharge a weapon to raise it one tier.
+- Repair 35% of your hull.
+- Sell a weapon for a fixed refund. Press Sell, then Confirm sell. Your last weapon can't be sold.
 
-Requires Node.js 20.19 or later (Vite 7).
+Prices rise each wave. You can carry six weapons.
+
+**In the arena**, pillars and low blocks stop enemy shots. Your own shots pass over them.
+
+Your high score, best wave per difficulty, lifetime runs, victories, kills and settings are saved in your browser's local storage. Clearing site data resets them.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Starts the development server with live reload. |
+| `npm run build` | Type-checks, then builds the production site into `dist/`. |
+| `npm run preview` | Serves the built `dist/` folder at <http://localhost:4173>. |
+| `npm run typecheck` | Runs the TypeScript compiler without writing files. |
+| `npm test` | Runs the unit tests and a 50-run headless balance simulation (Vitest). |
+| `npm run test:e2e` | Builds the game, then runs browser smoke tests at 1280x720 and 390x844 (Playwright). |
+
+The browser tests need Chromium. Install it once per machine:
 
 ```sh
-npm install
-npm run dev          # Vite dev server
-npm run typecheck    # tsc --noEmit
-npm test             # Vitest unit tests and the headless balance simulation
-npm run build        # typecheck, then production build into dist/
-npm run preview      # serve dist/ locally
+npx playwright install chromium
 ```
 
-Browser smoke tests use Playwright with Chromium at 1280x720 and 390x844:
-
-```sh
-npx playwright install chromium   # once
-npm run test:e2e                  # builds, then runs the smoke tests
-```
+On Linux, if Chromium fails to start because of missing system libraries, run `npx playwright install --with-deps chromium` instead.
 
 ## Deploying
 
-`npm run build` writes a static site to `dist/`. Every URL in it is relative (`base: './'`), so the folder can be served from a domain root or any subpath, for example from Cloudflare Workers static assets or Nginx. `dist/` includes a web app manifest and an SVG icon, so supporting browsers can install the game.
+`npm run build` produces a static site in `dist/`. You can host it on any static file host, such as Cloudflare Pages or Workers static assets, Netlify, GitHub Pages, or Nginx.
+
+Every URL in the build is relative, so `dist/` works from a domain root (`https://example.com/`) or from a subfolder (`https://example.com/games/gridbreak/`) without changing any settings. The build includes a web app manifest and an icon, so supporting browsers can install the game to the home screen.
+
+## Troubleshooting
+
+- **`npm ci` reports an unsupported engine, or Vite fails to start:** check `node --version`. Vite 7 needs Node 20.19+ or 22.12+.
+- **npm warns that `esbuild` has install scripts not covered by `allowScripts`:** newer npm versions skip unapproved install scripts. The game still installs, builds and runs without it, so you can ignore the warning or approve it with `npm install-scripts approve esbuild`.
+- **Port 5173 or 4173 is already in use:** stop the other process, or run `npm run dev -- --port 5180`.
+- **No sound:** browsers only allow audio after you interact with the page. Click or press a key, and check that Mute is off on the title screen.
+- **Browser tests say the executable doesn't exist:** run `npx playwright install chromium`.
 
 ## Project layout
 
-- `src/engine/`: deterministic game rules in pure TypeScript, with no DOM, Canvas or Audio access.
-- `src/render/`: the Canvas renderer, sprite loading and effects.
-- `src/ui/`: HUD, menus, Supply Depot and touch controls.
-- `src/audio/`: procedural sound effects.
-- `src/storage/`: the versioned save file.
+| Path | Contents |
+|---|---|
+| `src/engine/` | Game rules: simulation, combat, shop, enemies, waves and the balance bot. Pure TypeScript with no browser APIs, so it can be tested headlessly. |
+| `src/render/` | Canvas renderer, sprite loading and visual effects. |
+| `src/ui/` | HUD, menus, Supply Depot, gun art and touch controls. |
+| `src/audio/` | Procedural sound effects. |
+| `src/storage/` | Save file and its migrations. |
+| `e2e/` | Playwright browser smoke tests. |
+| `public/` | Static files copied into the build: sprites, app icon and web manifest. |
 
-## Credits
+`SPEC.md` describes the original design and `PROGRESS.md` records what each development phase changed.
 
-Sprites and tiles are from the [Top-down Shooter pack](https://kenney.nl/assets/top-down-shooter) by Kenney ([kenney.nl](https://www.kenney.nl)), released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Only the files the game uses are included in `public/assets/pack/`, along with the pack's `License.txt`. The item icons, app icon and sounds were made for this project.
+## Credits and licences
+
+The character and tile sprites come from the [Top-down Shooter](https://kenney.nl/assets/top-down-shooter) pack by [Kenney](https://www.kenney.nl), released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Only the files the game uses are included, in `public/assets/pack/`, together with the pack's `License.txt`.
+
+The gun art, item icons, app icon and sound effects were made for this project.
+
+The source code does not have a licence yet. Until one is added, all rights are reserved by the author.
