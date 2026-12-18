@@ -2,9 +2,11 @@ import { WEAPONS } from './data/weapons';
 import { blocked, lineBlocked, worldOf } from './world';
 import { SpatialHash } from './spatial';
 import type { World } from './worldgen';
-import type { Body, Enemy, GameState, Projectile } from './types';
+import type { Barrel, Body, Enemy, GameState, Projectile } from './types';
 
 export const DODGE_CAP = 0.6;
+export const BARREL_FUSE = 0.18;
+export const BARREL_BLAST_RADIUS = 135;
 
 /** Apply one incoming hit and return the actual HP lost. */
 export function damagePlayer(state: GameState, damage: number, invulnerable = false): number {
@@ -99,7 +101,8 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
     const def = WEAPONS[w.kind][w.tier];
     const target = nearest(world, grid, p, def.range);
     if (!target) continue;
-    w.cooldown = def.cooldown / Math.max(0.01, p.stats.haste);
+    const haste = Math.max(0.01, p.stats.haste * (p.overclockTime > 0 ? 1.25 : 1));
+    w.cooldown = def.cooldown / haste;
     const crit = Math.max(0, Math.min(1, p.stats.crit));
     const critical = crit > 0 && state.rng.next() < crit;
     const damage = def.damage * p.stats.damage * (critical ? 2 : 1);
@@ -141,28 +144,32 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
         damagePlayer(state, shot.damage, invulnerable);
         continue;
       }
-    } else if (indexTargets()) {
-      const candidates = grid.query(shot.x + dx / 2, shot.y + dy / 2,
-        Math.sqrt(dx * dx + dy * dy) / 2 + shot.radius);
-      let spent = false;
-      for (;;) {
-        let first: Enemy | undefined;
-        let time = Infinity;
-        for (const e of candidates) {
-          if (!active(e) || shot.hit.includes(e.id)) continue;
-          const t = impact(shot, dx, dy, e);
-          if (t < time || (t === time && first && e.id < first.id)) {
-            time = t;
-            first = e;
+      if (hitBarrel(state, shot, dx, dy)) continue;
+    } else {
+      if (hitBarrel(state, shot, dx, dy)) continue;
+      if (indexTargets()) {
+        const candidates = grid.query(shot.x + dx / 2, shot.y + dy / 2,
+          Math.sqrt(dx * dx + dy * dy) / 2 + shot.radius);
+        let spent = false;
+        for (;;) {
+          let first: Enemy | undefined;
+          let time = Infinity;
+          for (const e of candidates) {
+            if (!active(e) || shot.hit.includes(e.id)) continue;
+            const t = impact(shot, dx, dy, e);
+            if (t < time || (t === time && first && e.id < first.id)) {
+              time = t;
+              first = e;
+            }
           }
+          if (!first) break;
+          hit(state, first, shot.damage, shot.crit ?? false, shot.slow, shot.knockback ?? 0, shot.velocity.x, shot.velocity.y);
+          shot.hit.push(first.id);
+          if (shot.pierce === 0) { spent = true; break; }
+          shot.pierce--;
         }
-        if (!first) break;
-        hit(state, first, shot.damage, shot.crit ?? false, shot.slow, shot.knockback ?? 0, shot.velocity.x, shot.velocity.y);
-        shot.hit.push(first.id);
-        if (shot.pierce === 0) { spent = true; break; }
-        shot.pierce--;
+        if (spent) continue;
       }
-      if (spent) continue;
     }
     shot.x += dx;
     shot.y += dy;
@@ -175,5 +182,60 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
     if (shot.life > 0) state.projectiles[kept++] = shot;
   }
   state.projectiles.length = kept;
+  tickBarrels(state, dt);
   if (hasTargets) grid.clear();
+}
+
+function damageBarrel(state: GameState, barrel: Barrel, damage: number): void {
+  if (barrel.exploded || barrel.hp <= 0) return;
+  barrel.hp = Math.max(0, barrel.hp - damage);
+  state.events?.push({ type: 'impact', x: barrel.x, y: barrel.y, hostile: false });
+  if (barrel.hp <= 0 && barrel.fuse <= 0) barrel.fuse = BARREL_FUSE;
+}
+
+function hitBarrel(state: GameState, shot: CombatProjectile, dx: number, dy: number): boolean {
+  const barrels = state.barrels;
+  for (let i = 0; i < barrels.length; i++) {
+    const b = barrels[i];
+    if (b.exploded || b.hp <= 0) continue;
+    const reach = b.radius + shot.radius + Math.abs(dx) + Math.abs(dy);
+    if (Math.abs(shot.x - b.x) > reach || Math.abs(shot.y - b.y) > reach) continue;
+    if (impact(shot, dx, dy, b) !== Infinity) {
+      damageBarrel(state, b, shot.damage);
+      return true;
+    }
+  }
+  return false;
+}
+
+function tickBarrels(state: GameState, dt: number): void {
+  if (!state.barrels.length) return;
+  let kept = 0;
+  for (const b of state.barrels) {
+    if (b.exploded) continue;
+    if (b.hp <= 0) {
+      b.fuse -= dt;
+      if (b.fuse <= 0) {
+        b.exploded = true;
+        const blastDamage = Math.round(38 + state.wave * 8);
+        const r2 = BARREL_BLAST_RADIUS * BARREL_BLAST_RADIUS;
+        for (const e of state.enemies) {
+          if (!active(e)) continue;
+          const dx = e.x - b.x, dy = e.y - b.y;
+          if (dx * dx + dy * dy <= (BARREL_BLAST_RADIUS + e.radius) ** 2) {
+            hit(state, e, blastDamage, false, 0, 220, dx, dy);
+          }
+        }
+        // Chain-detonate nearby barrels after a short fuse.
+        for (const other of state.barrels) {
+          if (other === b || other.exploded || other.hp <= 0) continue;
+          if ((other.x - b.x) ** 2 + (other.y - b.y) ** 2 <= r2) damageBarrel(state, other, other.hp);
+        }
+        state.events?.push({ type: 'barrel_boom', x: b.x, y: b.y, radius: BARREL_BLAST_RADIUS });
+        continue;
+      }
+    }
+    state.barrels[kept++] = b;
+  }
+  state.barrels.length = kept;
 }

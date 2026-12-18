@@ -38,11 +38,23 @@ export function botInput(s: GameState): InputSnapshot {
   }
   let move = direction(dx, dy);
   const boss = s.wave === 10 && !s.bossDefeated ? s.enemies.find(e => e.kind === 'apex' && e.spawnTime <= 0) : undefined;
-  if (!dx && !dy && boss) {
+  if (!dx && !dy && s.pickups.length && nearest > 95 ** 2) {
+    // Opportunistically step toward nearby Medkits when below 60% HP, or Overclock/Caches when safe.
+    const wantHeal = p.hp < p.stats.maxHp * 0.6;
+    let bestD = Infinity, targetX = 0, targetY = 0;
+    for (const item of s.pickups) {
+      const range = wantHeal && (item.kind === 'medkit' || item.kind === 'supply_crate') ? 420 : 240;
+      if (!wantHeal && item.kind === 'medkit') continue;
+      const d2 = (item.x - p.x) ** 2 + (item.y - p.y) ** 2;
+      if (d2 < range * range && d2 < bestD) { bestD = d2; targetX = item.x; targetY = item.y; }
+    }
+    if (bestD < Infinity) move = direction(targetX - p.x, targetY - p.y);
+  }
+  if (!move.x && !move.y && boss) {
     // Close to firing range of the Juggernaut, then strafe around it.
     const x = boss.x - p.x, y = boss.y - p.y;
     move = x * x + y * y > 220 ** 2 ? direction(x, y) : direction(-y, x);
-  } else if (!dx && !dy) {
+  } else if (!move.x && !move.y) {
     // Drift back toward the open street around the start point; the boss comes to us.
     const home = worldOf(s).start, x = home.x - p.x, y = home.y - p.y;
     move = x * x + y * y > 60 ** 2 ? direction(x, y) : { x: 0, y: 0 };

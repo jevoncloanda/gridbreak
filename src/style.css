@@ -187,6 +187,7 @@ button.choose:focus-visible { outline-color: #6ee7b7; }
   .meter-dash { display: none; }
 }
 
+.hud-chips { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
 .hud-scrap {
   display: inline-flex;
   align-items: center;
@@ -199,6 +200,36 @@ button.choose:focus-visible { outline-color: #6ee7b7; }
   font-weight: 850;
 }
 .hud-scrap img { width: 1.1rem; height: 1.1rem; }
+.hud-buff {
+  margin: 0;
+  padding: .2rem .55rem;
+  border: 1px solid #38bdf8;
+  border-radius: .45rem;
+  background: rgba(14, 30, 44, .88);
+  color: #7dd3fc;
+  font-size: .74rem;
+  font-weight: 850;
+  letter-spacing: .08em;
+  white-space: nowrap;
+}
+.hud-zone {
+  position: fixed;
+  bottom: max(.85rem, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: .22rem .75rem;
+  border: 1px solid var(--hud-line);
+  border-radius: 999px;
+  background: rgba(18, 22, 26, .82);
+  color: var(--ink);
+  font-size: .72rem;
+  font-weight: 850;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  pointer-events: none;
+  z-index: 1;
+}
 .hud-clock {
   grid-area: clock;
   display: grid;

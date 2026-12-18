@@ -1,6 +1,7 @@
 import { CAMPAIGN_WAVES, waveDefinition } from '../engine/data/waves';
 import { DASH_COOLDOWN, enemyMaxHp } from '../engine/sim';
 import type { GameState } from '../engine/types';
+import { landmarkAt } from '../engine/world';
 import { SCRAP_ICON } from '../render/assets';
 import { MUTED_ICON, PAUSE_ICON, SOUND_ICON } from './icons';
 import { Minimap } from '../render/minimap';
@@ -20,6 +21,8 @@ export class Hud {
   private readonly time: HTMLElement;
   private readonly clock: HTMLElement;
   private readonly scrap: HTMLElement;
+  private readonly buff: HTMLElement;
+  private readonly zone: HTMLElement;
   private readonly muteButton: HTMLButtonElement;
   private readonly bossRoot: HTMLElement;
   private readonly hullRow: HTMLElement;
@@ -29,13 +32,18 @@ export class Hud {
   private readonly xp: Meter;
   private readonly dash: Meter;
   private muted: boolean | undefined;
+  private lastZone: string | undefined;
+  private zoneUntil = 0;
   private readonly minimap = new Minimap();
 
   constructor(root: HTMLElement, actions: { pause: () => void; mute: () => void }) {
     root.innerHTML = `
       <div class="hud-left">
         <div class="hud-meters" data-hud="meters"></div>
-        <p class="hud-scrap"><img src="${SCRAP_ICON}" alt="" width="18" height="18"><span data-hud="scrap"></span></p>
+        <div class="hud-chips">
+          <p class="hud-scrap"><img src="${SCRAP_ICON}" alt="" width="18" height="18"><span data-hud="scrap"></span></p>
+          <p class="hud-buff" data-hud="buff" hidden></p>
+        </div>
       </div>
       <div class="hud-clock" data-hud="clock"><span data-hud="wave"></span><span data-hud="time"></span></div>
       <div class="hud-right" data-hud="right">
@@ -43,12 +51,15 @@ export class Hud {
           <button type="button" class="icon-button" data-hud="pause" aria-label="Pause">${PAUSE_ICON}</button>
           <button type="button" class="icon-button" data-hud="mute" aria-label="Mute audio"></button>
         </div>
-      </div>`;
+      </div>
+      <p class="hud-zone" data-hud="zone" hidden></p>`;
     const get = <T extends HTMLElement = HTMLElement>(key: string) => root.querySelector<T>(`[data-hud="${key}"]`)!;
     this.wave = get('wave');
     this.time = get('time');
     this.clock = get('clock');
     this.scrap = get('scrap');
+    this.buff = get('buff');
+    this.zone = get('zone');
     this.muteButton = get('mute');
     get<HTMLButtonElement>('pause').onclick = actions.pause;
     this.muteButton.onclick = actions.mute;
@@ -72,6 +83,19 @@ export class Hud {
     text(this.time, `${overtime ? 'Overtime ' : ''}${remaining}s`);
     flag(this.clock, 'is-urgent', overtime || remaining <= 5);
     text(this.scrap, `${player.scrap} Salvage`);
+
+    const oc = player.overclockTime;
+    this.buff.hidden = oc <= 0;
+    if (oc > 0) text(this.buff, `OVERCLOCK ${oc.toFixed(1)}s`);
+
+    const label = landmarkAt(state);
+    if (label && label !== this.lastZone) {
+      this.zoneUntil = state.time + 2.6;
+      text(this.zone, label);
+    }
+    this.lastZone = label;
+    this.zone.hidden = !label || state.time > this.zoneUntil;
+
     const apex = state.enemies.find(enemy => enemy.kind === 'apex');
     this.bossRoot.hidden = !apex;
     if (apex) {

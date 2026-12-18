@@ -1,6 +1,6 @@
-import type { Rect } from './data/structures';
-import type { Body, Enemy, GameState, Vec } from './types';
-import { CELL, worldFor, type Cell, type World } from './worldgen';
+import type { Rect, TemplateKind } from './data/structures';
+import type { Body, Enemy, GameState, PickupKind, Vec } from './types';
+import { CELL, hash4, worldFor, type Cell, type Structure, type World } from './worldgen';
 
 /*
  * World queries over the streamed cells: collision with walls (solid) and low cover,
@@ -331,4 +331,128 @@ export function cullStragglers(state: GameState, dt: number): number {
     moved++;
   }
   return moved;
+}
+
+export const MAX_WAVE_PICKUPS = 6;
+export const MAX_WAVE_BARRELS = 8;
+export const BARREL_HP = 25;
+
+/** Returns the uppercase landmark label for the building room containing (x, y), or undefined if outdoors. */
+export function landmarkAt(state: GameState, x = state.player.x, y = state.player.y): string | undefined {
+  const cell = worldOf(state).cellAt(x, y);
+  for (const s of cell.structures) {
+    if (!s.landmarkLabel || x < s.bounds.x0 || x > s.bounds.x1 || y < s.bounds.y0 || y > s.bounds.y1) continue;
+    for (const room of s.rooms) {
+      const r = room.rect;
+      if (x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1) return s.landmarkLabel;
+    }
+  }
+  return undefined;
+}
+
+function biasedPickup(kind: TemplateKind, roll: number): PickupKind {
+  if (kind === 'clinic') return roll < 0.65 ? 'medkit' : roll < 0.85 ? 'overclock' : 'supply_crate';
+  if (kind === 'precinct') return roll < 0.6 ? 'overclock' : roll < 0.8 ? 'medkit' : roll < 0.9 ? 'salvage_cache' : 'supply_crate';
+  return roll < 0.5 ? 'salvage_cache' : roll < 0.75 ? 'medkit' : roll < 0.9 ? 'overclock' : 'supply_crate';
+}
+
+/**
+ * Deterministically clears and respawns interior pickups and explosive barrels for the current wave
+ * around the player's active macro-cell neighborhood. Uses coordinate/wave hashes so combat RNG is unaffected.
+ */
+export function spawnWaveFeatures(state: GameState): void {
+  state.pickups.length = 0;
+  state.barrels.length = 0;
+  const world = worldOf(state);
+  const px = state.player.x, py = state.player.y;
+  const pcx = Math.floor(px / CELL), pcy = Math.floor(py / CELL);
+  const c0 = Math.floor((px - 900) / CELL), c1 = Math.floor((px + 900) / CELL);
+  const r0 = Math.floor((py - 900) / CELL), r1 = Math.floor((py + 900) / CELL);
+  const structures: Structure[] = [];
+  for (let cy = r0; cy <= r1; cy++) {
+    for (let cx = c0; cx <= c1; cx++) {
+      for (const s of world.cell(cx, cy).structures) {
+        if (s.rooms.length > 0) structures.push(s);
+      }
+    }
+  }
+  if (!structures.length) {
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      for (const s of world.cell(pcx + dx, pcy + dy).structures) if (s.rooms.length > 0) structures.push(s);
+    }
+  }
+  structures.sort((a, b) => {
+    const ax = (a.bounds.x0 + a.bounds.x1) / 2 - px, ay = (a.bounds.y0 + a.bounds.y1) / 2 - py;
+    const bx = (b.bounds.x0 + b.bounds.x1) / 2 - px, by = (b.bounds.y0 + b.bounds.y1) / 2 - py;
+    return ax * ax + ay * ay - (bx * bx + by * by);
+  });
+
+  // 1. Interior pickups inside reachable rooms (1-2 per landmark, capped at MAX_WAVE_PICKUPS).
+  const inset = 54;
+  for (let si = 0; si < structures.length && state.pickups.length < MAX_WAVE_PICKUPS; si++) {
+    const s = structures[si];
+    let placedInBuilding = 0;
+    const perBuilding = Math.min(2, s.rooms.length);
+    for (let ri = 0; ri < s.rooms.length && placedInBuilding < perBuilding && state.pickups.length < MAX_WAVE_PICKUPS; ri++) {
+      const room = s.rooms[(ri + state.wave) % s.rooms.length];
+      const r = room.rect;
+      const w = r.x1 - r.x0 - inset * 2, h = r.y1 - r.y0 - inset * 2;
+      if (w < 40 || h < 40) continue;
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const hx = hash4(state.worldSeed, state.wave, si * 97 + ri * 17 + attempt, 701);
+        const hy = hash4(state.worldSeed, state.wave, si * 97 + ri * 17 + attempt, 702);
+        const x = r.x0 + inset + hx * w;
+        const y = r.y0 + inset + hy * h;
+        if (blocked(world, x, y, 24, true) || !navWalkable(world, x, y)) continue;
+        if (state.pickups.some(p => (p.x - x) ** 2 + (p.y - y) ** 2 < 100 ** 2)) continue;
+        const kindRoll = hash4(state.worldSeed, state.wave, si * 53 + ri * 13 + attempt, 703);
+        state.pickups.push({ id: state.wave * 100 + state.pickups.length + 1, kind: biasedPickup(s.kind, kindRoll), x, y, radius: 13 });
+        placedInBuilding++;
+        break;
+      }
+    }
+  }
+
+  // 2. Shootable explosive barrels: inside Warehouse bays and outdoor corners (clear of lanes/doorways).
+  const tryBarrel = (x: number, y: number): boolean => {
+    if (state.barrels.length >= MAX_WAVE_BARRELS) return false;
+    if (blocked(world, x, y, 42, true) || !navWalkable(world, x, y)) return false;
+    if ((x - px) ** 2 + (y - py) ** 2 < 90 ** 2) return false;
+    if (state.barrels.some(b => (b.x - x) ** 2 + (b.y - y) ** 2 < 120 ** 2)) return false;
+    if (state.pickups.some(p => (p.x - x) ** 2 + (p.y - y) ** 2 < 64 ** 2)) return false;
+    state.barrels.push({ id: state.wave * 100 + state.barrels.length + 1, x, y, radius: 14, hp: BARREL_HP, maxHp: BARREL_HP, fuse: 0, exploded: false });
+    return true;
+  };
+
+  for (let si = 0; si < structures.length && state.barrels.length < MAX_WAVE_BARRELS; si++) {
+    const s = structures[si];
+    if (s.kind === 'warehouse') {
+      const bay = s.rooms.find(rm => rm.name === 'Main bay') ?? s.rooms[0];
+      if (bay) {
+        const r = bay.rect;
+        const w = r.x1 - r.x0 - 160, h = r.y1 - r.y0 - 160;
+        if (w > 40 && h > 40) {
+          let placed = 0;
+          for (let attempt = 0; attempt < 16 && placed < 2; attempt++) {
+            const x = r.x0 + 80 + hash4(state.worldSeed, state.wave, si * 41 + attempt, 801) * w;
+            const y = r.y0 + 80 + hash4(state.worldSeed, state.wave, si * 41 + attempt, 802) * h;
+            if (tryBarrel(x, y)) placed++;
+          }
+        }
+      }
+    }
+    // Outdoor corner barrels near landmarks, offset safely outside walls.
+    const corners: readonly [number, number][] = [
+      [s.bounds.x0 - 68, s.bounds.y0 - 68],
+      [s.bounds.x1 + 68, s.bounds.y0 - 68],
+      [s.bounds.x0 - 68, s.bounds.y1 + 68],
+      [s.bounds.x1 + 68, s.bounds.y1 + 68],
+    ];
+    const pick = Math.floor(hash4(state.worldSeed, state.wave, si, 803) * corners.length);
+    for (let k = 0; k < corners.length; k++) {
+      const [cx, cy] = corners[(pick + k) % corners.length];
+      if (tryBarrel(cx, cy)) break;
+    }
+  }
 }

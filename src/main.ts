@@ -158,6 +158,8 @@ function frame(now: number) {
           case 'hit': synth.play(event.crit ? 'crit' : 'hit'); break;
           case 'hurt': if (event.damage >= 1) synth.play('hurt'); break;
           case 'scrap': case 'dash': case 'level': case 'boss': synth.play(event.type); break;
+          case 'pickup': synth.play('pickup'); break;
+          case 'barrel_boom': synth.play('boom'); break;
         }
       }
       if (effects.hitStop > 0) accumulator = 0;

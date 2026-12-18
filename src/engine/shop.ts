@@ -1,6 +1,7 @@
 import { ITEMS } from './data/items';
 import { WEAPONS } from './data/weapons';
 import type { GameState, ItemId, Offer, Stats, Tier, Weapon, WeaponId } from './types';
+import { spawnWaveFeatures } from './world';
 
 const SLOT_COUNT = 4;
 export const WEAPON_LIMIT = 6;
@@ -162,6 +163,7 @@ export function leaveShop(state: GameState): boolean {
   state.time = 0;
   state.spawnClock = 0;
   state.phase = 'wave';
+  spawnWaveFeatures(state);
   return true;
 }
 

@@ -151,12 +151,15 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   if (isMobile) {
     const zone = page.locator('.stick-zone');
     await expect(zone).toBeVisible();
-    // Touch Dash button must be >= 76x76 at 844x390 and not overlap minimap or Pause/Mute.
+    // Touch Dash button must be >= 76x76 at 844x390, inset from screen edges, and not overlap minimap or Pause/Mute.
     const dashBtn = page.getByRole('button', { name: 'Dash', exact: true });
     await expect(dashBtn).toBeVisible();
     const dashBox = await dashBtn.boundingBox();
     expect(dashBox!.width).toBeGreaterThanOrEqual(76);
     expect(dashBox!.height).toBeGreaterThanOrEqual(76);
+    const viewport = page.viewportSize()!;
+    expect(viewport.width - (dashBox!.x + dashBox!.width)).toBeGreaterThanOrEqual(32);
+    expect(viewport.height - (dashBox!.y + dashBox!.height)).toBeGreaterThanOrEqual(24);
     expect(await page.evaluate(() => {
       const boxes = ['.touch-dash', '.hud-minimap', '.hud-actions'].map(s => document.querySelector(s)!.getBoundingClientRect());
       return boxes.every((a, i) => boxes.every((b, j) => i === j || a.right <= b.left || b.right <= a.left

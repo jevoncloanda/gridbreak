@@ -9,8 +9,8 @@ import { CHARACTER_DIAMETER, WEAPON_POSE, type Assets } from './assets';
 import { PLAYER_FLASH_ID } from './effects';
 import { LruCache } from './lru';
 import {
-  drawEnemyBase, drawEnemyVector, drawGem, drawPlayerBase, drawPlayerGear, drawPlayerLoadout, drawPlayerVector,
-  drawProjectile, drawShadow, drawSprite, drawWarning, type Pose,
+  drawBarrel, drawEnemyBase, drawEnemyVector, drawGem, drawPickup, drawPlayerBase, drawPlayerGear, drawPlayerLoadout,
+  drawPlayerVector, drawProjectile, drawShadow, drawSprite, drawWarning, type Pose,
 } from './sprites';
 import { canopyOf, drawCanopy, PALETTE, paintWorld, type Canopy } from './world-art';
 
@@ -318,6 +318,8 @@ export class ArenaCanvas {
     drawShadow(ctx, player.x, player.y, player.radius);
     const scrap = assets?.tiles.scrap[0];
     for (const gem of state.gems) drawGem(ctx, gem, time, scrap);
+    for (const item of state.pickups) drawPickup(ctx, item, time);
+    for (const barrel of state.barrels) drawBarrel(ctx, barrel, time);
 
     for (const enemy of live) {
       const charging = enemy.kind === 'charger' && (enemy.chargeTell > 0 || enemy.chargeTime > 0);

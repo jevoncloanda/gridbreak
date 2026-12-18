@@ -1,6 +1,6 @@
 import type { WeaponId } from '../engine/types';
 
-type Cue = WeaponId | 'hit' | 'crit' | 'scrap' | 'dash' | 'level' | 'hurt' | 'shop' | 'boss';
+type Cue = WeaponId | 'hit' | 'crit' | 'scrap' | 'dash' | 'level' | 'hurt' | 'shop' | 'boss' | 'pickup' | 'boom';
 type Tone = readonly [
   wave: OscillatorType, from: number, to: number, duration: number, volume: number, delay?: number,
 ];
@@ -22,6 +22,8 @@ const CUES: Record<Cue, readonly Tone[]> = {
   shop: [['triangle', 392, 392, 0.18, 0.13], ['sine', 587, 587, 0.23, 0.14, 0.09]],
   boss: [['sawtooth', 65, 50, 0.46, 0.16], ['triangle', 98, 73, 0.4, 0.18, 0.15],
     ['sawtooth', 55, 34, 0.55, 0.2, 0.32]],
+  pickup: [['triangle', 660, 880, 0.1, 0.14], ['sine', 990, 1320, 0.14, 0.14, 0.055]],
+  boom: [['sawtooth', 120, 32, 0.26, 0.22], ['triangle', 78, 28, 0.32, 0.2, 0.02]],
 };
 
 const MASTER_VOLUME = 0.24;

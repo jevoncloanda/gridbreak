@@ -3,7 +3,7 @@ import { ENEMIES, CHARGE_TELEGRAPH, SPAWN_TELEGRAPH } from "./data/enemies";
 import { DIFFICULTIES, isDifficulty, isStartingWeapon, type StartingWeapon } from './data/difficulty';
 import { CAMPAIGN_WAVES, waveDefinition, waveScrapScale, type WaveDefinition } from "./data/waves";
 import { openShop } from "./shop";
-import { chaseDirection, cullStragglers, lineBlocked, resolveWorld, spawnPoint, worldOf } from './world';
+import { chaseDirection, cullStragglers, lineBlocked, resolveWorld, spawnPoint, spawnWaveFeatures, worldOf } from './world';
 import { worldFor } from './worldgen';
 import type { Difficulty, EnemyId } from "./types";
 import { mulberry32 } from './rng';
@@ -12,6 +12,7 @@ import type { Body, Enemy, GameState, InputSnapshot, Vec } from './types';
 export const FIXED_DT = 1 / 60;
 export const DASH_DURATION = 0.18;
 export const DASH_COOLDOWN = 2.5;
+export const OVERCLOCK_DURATION = 7;
 export interface RunSetup { weapon?: StartingWeapon; difficulty?: Difficulty }
 /** Unknown weapons or difficulties (for example from an old save) fall back to Pulse on Standard. */
 export function createGame(seed = 1, waveDurationOverride?: number, setup: RunSetup = {}): GameState {
@@ -20,12 +21,14 @@ export function createGame(seed = 1, waveDurationOverride?: number, setup: RunSe
     // The run seed also seeds the world, so a given seed always plays the same map.
   const worldSeed = seed >>> 0;
   const start = worldFor(worldSeed).start;
-  return { rng: mulberry32(seed), worldSeed, player: { x: start.x, y: start.y, radius: 14, hp: 100,
+  const state: GameState = { rng: mulberry32(seed), worldSeed, player: { x: start.x, y: start.y, radius: 14, hp: 100,
     stats: { maxHp: 100, speed: 240, armor: 0, dodge: 0, crit: 0.05, damage: 1, haste: 1, regen: 0 },
-    dashTime: 0, dashCooldown: 0, heading: { x: 1, y: 0 }, weapons: [{ kind: weapon, tier: 1, cooldown: 0 }], items: [], scrap: 0, xp: 0, level: 1 },
-    enemies: [], projectiles: [], gems: [], shop: { slots: [], locked: false, rerolls: 0, repairs: 0, overcharges: 0, picks: [], pendingLevels: 0 },
+    dashTime: 0, dashCooldown: 0, overclockTime: 0, heading: { x: 1, y: 0 }, weapons: [{ kind: weapon, tier: 1, cooldown: 0 }], items: [], scrap: 0, xp: 0, level: 1 },
+    enemies: [], projectiles: [], gems: [], pickups: [], barrels: [], shop: { slots: [], locked: false, rerolls: 0, repairs: 0, overcharges: 0, picks: [], pendingLevels: 0 },
     phase: 'wave', waveDurationOverride, wave: 1, time: 0, spawnClock: 0, nextId: 1, won: false, bossDefeated: false,
     difficulty, kills: 0 };
+  spawnWaveFeatures(state);
+  return state;
 }
 /** Spawn HP for an enemy on the current wave and difficulty; also the boss meter's maximum. */
 export function enemyMaxHp(state: GameState, kind: EnemyId): number {
@@ -60,8 +63,9 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
     state.events?.push({ type: 'dash', x: p.x, y: p.y, heading: { ...p.heading } });
   }
   const dash = Math.min(dt, p.dashTime);
-  p.x += p.heading.x * 830 * dash + move.x * p.stats.speed * (dt - dash);
-  p.y += p.heading.y * 830 * dash + move.y * p.stats.speed * (dt - dash);
+  const moveSpeed = p.stats.speed * (p.overclockTime > 0 ? 1.12 : 1);
+  p.x += p.heading.x * 830 * dash + move.x * moveSpeed * (dt - dash);
+  p.y += p.heading.y * 830 * dash + move.y * moveSpeed * (dt - dash);
   clampBody(state, p);
   tickEnemies(state, dt);
   // Straggler checks run four times a second; nobody needs frame-exact culling.
@@ -80,8 +84,10 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
   }
   tickCombat(state, dt, dash >= dt);
   collectDrops(state, dt);
+  collectPickups(state);
   p.dashTime = Math.max(0, p.dashTime - dt - 1e-12);
   p.dashCooldown = Math.max(0, p.dashCooldown - dt - 1e-12);
+  p.overclockTime = Math.max(0, p.overclockTime - dt - 1e-12);
   if (!p.hp) state.phase = 'dead';
   else if (state.time >= duration && (state.wave !== CAMPAIGN_WAVES || state.bossDefeated)) finishWave(state);
   else if (state.wave === CAMPAIGN_WAVES && state.time >= duration + 25) state.phase = "dead";
@@ -206,9 +212,51 @@ function collectDrops(s: GameState, dt: number): void {
   s.gems.length = kept;
   if (s.projectiles.length > ENTITY_LIMITS.projectiles) s.projectiles.length = ENTITY_LIMITS.projectiles;
 }
+function collectPickups(s: GameState): void {
+  const p = s.player;
+  if (p.hp <= 0 || !s.pickups.length) return;
+  let kept = 0;
+  for (const item of s.pickups) {
+    const dx = p.x - item.x, dy = p.y - item.y;
+    const reach = p.radius + item.radius + 8;
+    if (dx * dx + dy * dy > reach * reach) { s.pickups[kept++] = item; continue; }
+    let label = '';
+    switch (item.kind) {
+      case 'medkit': {
+        const heal = Math.max(10, Math.round(p.stats.maxHp * 0.25));
+        const gained = Math.min(p.stats.maxHp - p.hp, heal);
+        p.hp = Math.min(p.stats.maxHp, p.hp + heal);
+        label = `+${Math.max(1, Math.round(gained || heal))} HP`;
+        break;
+      }
+      case 'overclock':
+        p.overclockTime = Math.max(p.overclockTime, OVERCLOCK_DURATION);
+        label = `OVERCLOCK ${OVERCLOCK_DURATION}s`;
+        break;
+      case 'salvage_cache': {
+        const bonus = Math.round(3 + s.wave * 0.6);
+        p.scrap += bonus;
+        label = `+${bonus} SALVAGE`;
+        break;
+      }
+      case 'supply_crate': {
+        const heal = Math.max(6, Math.round(p.stats.maxHp * 0.15));
+        p.hp = Math.min(p.stats.maxHp, p.hp + heal);
+        const bonus = Math.round(2 + s.wave * 0.5);
+        p.scrap += bonus;
+        p.overclockTime = Math.max(p.overclockTime, 5);
+        label = `SUPPLY +${bonus}`;
+        break;
+      }
+    }
+    s.events?.push({ type: 'pickup', kind: item.kind, x: item.x, y: item.y, text: label });
+  }
+  s.pickups.length = kept;
+}
 function finishWave(s: GameState): void {
   for (const g of s.gems) reward(s, g.scrap, g.xp);
-  s.gems.length = s.enemies.length = s.projectiles.length = 0;
+  // Interior pickups are manual-only: never auto-vacuumed at wave end.
+  s.gems.length = s.enemies.length = s.projectiles.length = s.pickups.length = s.barrels.length = 0;
   if (s.wave === CAMPAIGN_WAVES) { s.won = true; s.phase = 'victory'; }
   else openShop(s);
 }

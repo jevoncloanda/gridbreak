@@ -10,10 +10,12 @@
  */
 
 export interface Rect { x0: number; y0: number; x1: number; y1: number }
-export type FloorKind = 'wood' | 'tile' | 'concrete' | 'carpet';
+export type FloorKind = 'wood' | 'tile' | 'concrete' | 'carpet' | 'sterile' | 'slate';
 export type GroundKind = 'dirt' | 'asphalt' | 'lawn';
 export type CoverKind = 'table' | 'counter' | 'crate' | 'hedge' | 'car' | 'fence';
-export type DecorKind = 'bed' | 'rug' | 'chair' | 'sofa' | 'nightstand' | 'shelf' | 'stove' | 'fridge' | 'desk' | 'bench' | 'cabinet' | 'parking';
+export type DecorKind =
+  | 'bed' | 'rug' | 'chair' | 'sofa' | 'nightstand' | 'shelf' | 'stove' | 'fridge' | 'desk' | 'bench' | 'cabinet' | 'parking'
+  | 'medcross' | 'cellbars' | 'caution';
 export interface Room { rect: Rect; floor: FloorKind; name: string }
 /** An opening in a wall line. `axis` is the wall's direction; the gap spans from..to along it at `at`. */
 export interface Door { axis: 'h' | 'v'; at: number; from: number; to: number }
@@ -28,10 +30,14 @@ export const COVER_WALL_GAP = 90;
 
 export type Box = readonly [number, number, number, number];
 export interface WallLine { axis: 'h' | 'v'; at: number; from: number; to: number; doors?: readonly (readonly [number, number])[] }
-export type TemplateKind = 'house' | 'garage' | 'apartment' | 'store' | 'shack' | 'lhouse' | 'yard' | 'park' | 'parking';
+export type TemplateKind =
+  | 'house' | 'clinic' | 'precinct' | 'warehouse'
+  | 'garage' | 'apartment' | 'store' | 'shack' | 'lhouse' | 'yard' | 'park' | 'parking';
 export interface Template {
   kind: TemplateKind;
   name: string;
+  /** Short uppercase zone tag displayed briefly when the player crosses inside. */
+  landmarkLabel?: string;
   size: readonly [number, number];
   walls: readonly WallLine[];
   rooms: readonly { box: Box; floor: FloorKind; name: string }[];
@@ -44,31 +50,121 @@ export interface Template {
 }
 
 const HOUSE: Template = {
-  kind: 'house', name: 'House', size: [780, 680],
+  kind: 'house', name: 'House', landmarkLabel: 'HOUSE', size: [840, 700],
   walls: [
-    { axis: 'h', at: 0, from: 0, to: 780 },
-    { axis: 'h', at: 680, from: 0, to: 780, doors: [[100, 280]] },
-    { axis: 'v', at: 0, from: 0, to: 680, doors: [[250, 430]] },
-    { axis: 'v', at: 780, from: 0, to: 680, doors: [[430, 610]] },
-    { axis: 'v', at: 400, from: 0, to: 680, doors: [[90, 270], [430, 610]] },
-    { axis: 'h', at: 340, from: 400, to: 780, doors: [[500, 680]] },
+    { axis: 'h', at: 0, from: 0, to: 840 },
+    { axis: 'h', at: 700, from: 0, to: 840, doors: [[100, 280]] },
+    { axis: 'v', at: 0, from: 0, to: 700, doors: [[250, 430]] },
+    { axis: 'v', at: 840, from: 0, to: 700, doors: [[440, 620]] },
+    { axis: 'v', at: 420, from: 0, to: 700, doors: [[90, 270], [440, 620]] },
+    { axis: 'h', at: 350, from: 420, to: 840, doors: [[530, 710]] },
   ],
   rooms: [
-    { box: [0, 0, 400, 680], floor: 'wood', name: 'Living room' },
-    { box: [400, 0, 780, 340], floor: 'tile', name: 'Kitchen' },
-    { box: [400, 340, 780, 680], floor: 'carpet', name: 'Bedroom' },
+    { box: [0, 0, 420, 440], floor: 'wood', name: 'Living room' },
+    { box: [0, 440, 420, 700], floor: 'wood', name: 'Hallway' },
+    { box: [420, 0, 840, 350], floor: 'tile', name: 'Kitchen' },
+    { box: [420, 350, 840, 700], floor: 'carpet', name: 'Bedroom' },
   ],
   cover: [
-    { kind: 'table', boxes: [[145, 135, 255, 205]] },
-    { kind: 'counter', boxes: [[510, 110, 650, 150], [610, 150, 650, 230]] },
+    { kind: 'table', boxes: [[150, 140, 270, 210]] },
+    { kind: 'counter', boxes: [[540, 120, 700, 160]] },
   ],
   decor: [
-    { kind: 'rug', box: [95, 85, 305, 255] },
-    { kind: 'chair', box: [118, 156, 140, 184] }, { kind: 'chair', box: [260, 156, 282, 184] },
-    { kind: 'chair', box: [186, 108, 214, 130] }, { kind: 'chair', box: [186, 210, 214, 232] },
-    { kind: 'sofa', box: [24, 470, 70, 630] },
-    { kind: 'stove', box: [700, 24, 756, 76] }, { kind: 'fridge', box: [424, 24, 478, 80] },
-    { kind: 'bed', box: [470, 540, 610, 660] }, { kind: 'nightstand', box: [620, 616, 660, 656] },
+    { kind: 'rug', box: [95, 85, 325, 265] },
+    { kind: 'chair', box: [120, 160, 142, 188] }, { kind: 'chair', box: [278, 160, 300, 188] },
+    { kind: 'chair', box: [196, 110, 224, 132] }, { kind: 'chair', box: [196, 216, 224, 238] },
+    { kind: 'sofa', box: [24, 480, 72, 650] },
+    { kind: 'stove', box: [760, 24, 816, 76] }, { kind: 'fridge', box: [444, 24, 498, 80] },
+    { kind: 'bed', box: [500, 550, 650, 676] }, { kind: 'nightstand', box: [662, 626, 704, 670] },
+  ],
+};
+
+const CLINIC: Template = {
+  kind: 'clinic', name: 'Clinic', landmarkLabel: 'CLINIC', size: [860, 700],
+  walls: [
+    { axis: 'h', at: 0, from: 0, to: 860, doors: [[110, 290]] },
+    { axis: 'h', at: 700, from: 0, to: 860, doors: [[110, 290]] },
+    { axis: 'v', at: 0, from: 0, to: 700, doors: [[260, 440]] },
+    { axis: 'v', at: 860, from: 0, to: 700, doors: [[440, 620]] },
+    { axis: 'v', at: 440, from: 0, to: 700, doors: [[90, 270], [440, 620]] },
+    { axis: 'h', at: 350, from: 440, to: 860, doors: [[560, 740]] },
+  ],
+  rooms: [
+    { box: [0, 0, 440, 700], floor: 'sterile', name: 'Reception' },
+    { box: [440, 0, 860, 350], floor: 'sterile', name: 'Pharmacy' },
+    { box: [440, 350, 860, 700], floor: 'sterile', name: 'Exam room' },
+  ],
+  cover: [
+    { kind: 'counter', boxes: [[160, 290, 300, 350]] },
+    { kind: 'counter', boxes: [[570, 120, 720, 165]] },
+    { kind: 'table', boxes: [[580, 480, 720, 540]] },
+  ],
+  decor: [
+    { kind: 'medcross', box: [180, 110, 280, 210] },
+    { kind: 'bench', box: [24, 490, 64, 650] },
+    { kind: 'cabinet', box: [796, 24, 836, 170] },
+    { kind: 'shelf', box: [464, 24, 520, 70] },
+    { kind: 'cabinet', box: [796, 374, 836, 430] },
+    { kind: 'chair', box: [216, 360, 244, 386] },
+  ],
+};
+
+const PRECINCT: Template = {
+  kind: 'precinct', name: 'Precinct', landmarkLabel: 'PRECINCT', size: [880, 700],
+  walls: [
+    { axis: 'h', at: 0, from: 0, to: 880, doors: [[120, 300]] },
+    { axis: 'h', at: 700, from: 0, to: 880, doors: [[120, 300]] },
+    { axis: 'v', at: 0, from: 0, to: 700, doors: [[260, 440]] },
+    { axis: 'v', at: 880, from: 0, to: 700, doors: [[440, 620]] },
+    { axis: 'v', at: 440, from: 0, to: 700, doors: [[90, 270], [440, 620]] },
+    { axis: 'h', at: 350, from: 440, to: 880, doors: [[570, 750]] },
+  ],
+  rooms: [
+    { box: [0, 0, 440, 700], floor: 'slate', name: 'Lobby' },
+    { box: [440, 0, 880, 350], floor: 'carpet', name: 'Side office' },
+    { box: [440, 350, 880, 700], floor: 'slate', name: 'Holding bay' },
+  ],
+  cover: [
+    { kind: 'counter', boxes: [[160, 280, 310, 345]] },
+    { kind: 'table', boxes: [[580, 125, 730, 175]] },
+  ],
+  decor: [
+    { kind: 'bench', box: [24, 490, 64, 650] },
+    { kind: 'cabinet', box: [816, 24, 856, 170] },
+    { kind: 'chair', box: [640, 185, 668, 212] },
+    { kind: 'cellbars', box: [470, 648, 840, 678] },
+    { kind: 'bench', box: [500, 598, 630, 634] },
+    { kind: 'bench', box: [680, 598, 810, 634] },
+  ],
+};
+
+const WAREHOUSE: Template = {
+  kind: 'warehouse', name: 'Warehouse', landmarkLabel: 'WAREHOUSE', size: [920, 720],
+  walls: [
+    { axis: 'h', at: 0, from: 0, to: 920, doors: [[420, 660]] },
+    { axis: 'h', at: 720, from: 0, to: 920, doors: [[420, 660]] },
+    { axis: 'v', at: 0, from: 0, to: 720, doors: [[270, 450]] },
+    { axis: 'v', at: 920, from: 0, to: 720, doors: [[250, 470]] },
+    { axis: 'v', at: 340, from: 0, to: 720, doors: [[270, 450]] },
+  ],
+  rooms: [
+    { box: [0, 0, 340, 720], floor: 'carpet', name: 'Side office' },
+    { box: [340, 0, 920, 720], floor: 'concrete', name: 'Main bay' },
+  ],
+  cover: [
+    { kind: 'table', boxes: [[115, 130, 225, 190]] },
+    { kind: 'crate', boxes: [[490, 180, 580, 260]] },
+    { kind: 'crate', boxes: [[490, 460, 580, 540]] },
+    { kind: 'crate', boxes: [[710, 310, 795, 395]] },
+  ],
+  decor: [
+    { kind: 'chair', box: [156, 200, 184, 226] },
+    { kind: 'cabinet', box: [24, 520, 64, 676] },
+    { kind: 'shelf', box: [276, 520, 316, 676] },
+    { kind: 'caution', box: [430, 28, 650, 58] },
+    { kind: 'caution', box: [430, 662, 650, 692] },
+    { kind: 'shelf', box: [856, 36, 896, 220] },
+    { kind: 'shelf', box: [856, 500, 896, 684] },
   ],
 };
 
@@ -236,7 +332,8 @@ const PARKING: Template = {
 };
 
 export const TEMPLATES: Record<TemplateKind, Template> = {
-  house: HOUSE, garage: GARAGE, apartment: APARTMENT, store: STORE, shack: SHACK, lhouse: LHOUSE,
+  house: HOUSE, clinic: CLINIC, precinct: PRECINCT, warehouse: WAREHOUSE,
+  garage: GARAGE, apartment: APARTMENT, store: STORE, shack: SHACK, lhouse: LHOUSE,
   yard: YARD, park: PARK, parking: PARKING,
 };
 
