@@ -320,6 +320,52 @@ test('boots a shared ?seed= link, locks it on the title, and copies it from Paus
   expect(new URL(page.url()).searchParams.get('testWaveDuration')).toBe('30');
 });
 
+test('opens and closes the Medals drawer and persists Pause SFX and Music sliders', async ({ page, isMobile }) => {
+  await page.goto(runURL);
+  const title = page.getByRole('dialog', { name: 'GRIDBREAK' });
+  await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
+  await expectZeroVerticalScroll(page);
+  const medals = title.getByRole('button', { name: 'Medals (0/8)' });
+  if (isMobile) await medals.tap(); else await medals.click();
+  const drawer = page.getByRole('dialog', { name: 'Medals 0/8' });
+  await expect(drawer).toBeVisible();
+  await expect(drawer.locator('.medal')).toHaveCount(8);
+  await expect(drawer.locator('.medal.is-locked')).toHaveCount(8);
+  await expect(drawer.getByText('Locked: Win Wave 10 on Hardcore')).toBeVisible();
+  await expectViewportFit(page, '.medals-drawer');
+  await expectZeroVerticalScroll(page);
+  expect(await drawer.evaluate(el => el.scrollHeight - el.clientHeight), 'Medals drawer scrolls').toBeLessThanOrEqual(1);
+  const close = drawer.getByRole('button', { name: 'Close' });
+  if (isMobile) await close.tap(); else await close.click();
+  await expect(drawer).toBeHidden();
+  await expect(medals).toBeFocused();
+  if (!isMobile) {
+    await medals.click();
+    await expect(drawer).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+  }
+
+  const play = title.getByRole('button', { name: 'Play', exact: true });
+  if (isMobile) await play.tap(); else await play.click();
+  await expect(page.locator('[data-hud="wave"]')).toHaveText('Wave 1');
+  if (isMobile) await page.getByRole('button', { name: 'Pause' }).tap();
+  else await page.keyboard.press('Escape');
+  const pause = page.getByRole('dialog', { name: 'Paused' });
+  await expect(pause).toBeVisible();
+  const sfx = pause.getByRole('slider', { name: 'SFX volume' });
+  const music = pause.getByRole('slider', { name: 'Music volume' });
+  await expect(sfx).toHaveValue('80');
+  await expect(music).toHaveValue('45');
+  await expectViewportFit(page, '.menu-pause');
+  await expectZeroVerticalScroll(page);
+  await sfx.fill('30');
+  await music.fill('0');
+  await expect(pause.locator('.volume-value')).toHaveText(['30%', '0%']);
+  const record = await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? 'null'), saveKey);
+  expect(record).toMatchObject({ sfxVolume: 0.3, musicVolume: 0, badges: [] });
+});
+
 test('shows a zero-scroll Run Breakdown with kit, seed and replay actions after a run ends', async ({ page, isMobile }) => {
   await page.goto('./?seed=GB7K2M&testWaveDuration=30&testFullLoadout=8');
   await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
@@ -357,6 +403,10 @@ test('shows a zero-scroll Run Breakdown with kit, seed and replay actions after 
   await expectZeroVerticalScroll(page);
   const saved = await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? 'null'), saveKey);
   expect(saved.bestBoss).toEqual({ standard: 10, hardcore: 0 });
+  // 8/8 slots earned Fully Loaded mid-run; the win adds Compound Cleared, both shown as new on this card.
+  expect(saved.badges).toEqual(expect.arrayContaining(['full_kit', 'first_clear']));
+  await expect(victory.locator('.run-medals .medal-name')).toContainText(['Compound Cleared']);
+  await expect(page.locator('.badge-toast')).toContainText('BADGE UNLOCKED:');
 });
 
 test('sells a weapon at full inventory, verifies two-stage zero-scroll Armory, boss bar, and wave-start frame budget', async ({ page, isMobile }) => {
@@ -459,7 +509,7 @@ test('portrait mobile shows rotate-to-landscape guard with working dismiss toggl
 });
 
 test('expanded 8/8 weapon slots and relic badges fit Armory without vertical scroll', async ({ page, isMobile }) => {
-  await page.goto('./?testWaveDuration=3&testFullLoadout=8');
+  await page.goto('./?testWaveDuration=3&testFullLoadout=8&testOffers=1');
   const title = page.getByRole('dialog', { name: 'GRIDBREAK' });
   await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
   const play = title.getByRole('button', { name: 'Play' });
@@ -473,7 +523,12 @@ test('expanded 8/8 weapon slots and relic badges fit Armory without vertical scr
   await expect(shop.getByRole('heading', { name: 'Weapons (8/8)' })).toBeVisible();
   await expect(shop.locator('.loadout-row')).toHaveCount(8);
   await expect(shop.locator('.relic-chip').first()).toBeVisible();
+  await expect(shop.locator('.relic-chip .relic-icon svg').first()).toBeVisible();
+  // New arsenal and trigger items with their effect chips still fit, labels unbroken.
+  await expect(shop.locator('.offers-grid .shop-card h3')).toHaveText(['Thermite Launcher', 'Auto-Turret Rig', 'Adrenaline Rig', 'Breacher Boots']);
+  await expect(shop.getByText('Door kick: +25% speed')).toBeVisible();
   await expectZeroVerticalScroll(page);
+  await expectButtonLabelsUnbroken(page);
 });
 
 test('PWA manifest and app icons resolve cleanly without 404s', async ({ request }) => {

@@ -1,5 +1,6 @@
 import { MAX_WEAPON_LIMIT, relicBonus } from './data/relics';
 import { COVER_SURFACE, type Destructible, type Rect, type Surface, type TemplateKind } from './data/structures';
+import { ITEM_TRIGGERS } from './data/items';
 import { rollWaveModifier, rollWaveObjective } from './data/twists';
 import type { Body, Enemy, GameState, PickupKind, RelicId, Tier, Vec } from './types';
 import { CELL, CURB_WIDTH, hash4, worldFor, type Cell, type Structure, type World } from './worldgen';
@@ -86,6 +87,12 @@ export function damageProp(state: GameState, prop: Destructible, damage: number,
     if (field) field.cell = NaN;
   }
   state.events?.push({ type: 'impact', surface: 'wood', x, y, hostile, shattered: hp === 0 });
+  if (hp === 0 && !hostile) {
+    state.propsBroken++;
+    if (prop.kind === 'door' && state.player.items.includes('breacher_boots')) {
+      state.player.breachTime = ITEM_TRIGGERS.breacherBoots.duration;
+    }
+  }
   if (hp === 0 && prop.kind === 'crate' && state.crateSalvage < 4 && state.gems.length < 192) {
     const roll = hash4(state.worldSeed, Math.round(prop.rect.x0), Math.round(prop.rect.y0), state.wave);
     if (roll < 0.25) {
@@ -94,6 +101,32 @@ export function damageProp(state: GameState, prop: Destructible, damage: number,
       state.gems.push({ x: (prop.rect.x0 + prop.rect.x1) / 2, y: (prop.rect.y0 + prop.rect.y1) / 2, radius: 5, scrap, xp: 0 });
     }
   }
+}
+
+/**
+ * Standing doors and crates whose nearest point is within `radius` of (x, y) and inside the
+ * `arc` (radians, centred on `angle`). Used by the Breaching Axe cleave.
+ */
+export function propsInArc(state: GameState, x: number, y: number, radius: number, angle: number, arc: number, out: Destructible[]): Destructible[] {
+  out.length = 0;
+  const world = worldOf(state);
+  const cx = Math.cos(angle), cy = Math.sin(angle);
+  for (const reach of [0, 0.5, 0.9]) {
+    for (const b of near(world, x + cx * radius * reach, y + cy * radius * reach)) {
+      const prop = b.prop;
+      if (!prop || out.includes(prop) || propHp(state, prop) <= 0) continue;
+      const nx = Math.max(b.rect.x0, Math.min(x, b.rect.x1)), ny = Math.max(b.rect.y0, Math.min(y, b.rect.y1));
+      const dx = nx - x, dy = ny - y, d = Math.hypot(dx, dy);
+      if (d > radius) continue;
+      if (d > 1 && Math.abs(wrapAngle(Math.atan2(dy, dx) - angle)) > arc / 2) continue;
+      out.push(prop);
+    }
+  }
+  return out;
+}
+
+export function wrapAngle(a: number): number {
+  return Math.atan2(Math.sin(a), Math.cos(a));
 }
 
 function present(b: Blocker, state?: GameState): boolean {
@@ -507,8 +540,8 @@ export function spawnWaveFeatures(state: GameState): void {
 function biasedRelic(kind: TemplateKind, canSling: boolean, roll: number): RelicId {
   if (canSling && roll < 0.22) return 'sling';
   if (kind === 'clinic') return roll < 0.58 ? 'auto_injector' : 'kevlar_rig';
-  if (kind === 'precinct') return roll < 0.62 ? 'reflex_chip' : 'kevlar_rig';
-  if (kind === 'warehouse') return roll < 0.62 ? 'ap_ammo' : 'salvage_scanner';
+  if (kind === 'precinct') return roll < 0.44 ? 'reflex_chip' : roll < 0.74 ? 'recon_uplink' : 'kevlar_rig';
+  if (kind === 'warehouse') return roll < 0.44 ? 'ap_ammo' : roll < 0.72 ? 'recon_uplink' : 'salvage_scanner';
   return roll < 0.6 ? 'salvage_scanner' : 'reflex_chip';
 }
 

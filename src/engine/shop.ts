@@ -1,4 +1,4 @@
-import { ITEMS } from './data/items';
+import { ITEM_EFFECT, ITEMS } from './data/items';
 import { relicBonus } from './data/relics';
 import { WEAPONS } from './data/weapons';
 import type { GameState, ItemId, Offer, Stats, Tier, Weapon, WeaponId } from './types';
@@ -7,6 +7,8 @@ import { spawnWaveFeatures } from './world';
 const SLOT_COUNT = 4;
 export const WEAPON_LIMIT = 6;
 const itemIds = Object.keys(ITEMS) as ItemId[];
+/** Level-up picks are the flat stat upgrades; trigger items are bought at the Armory. */
+const pickIds = itemIds.filter(id => !ITEM_EFFECT[id]);
 const weaponIds = Object.keys(WEAPONS) as WeaponId[];
 const nextTier = { 1: 2, 2: 3, 3: 4 } as const;
 
@@ -44,7 +46,7 @@ function rollOffer(state: GameState): Offer {
 }
 
 function rollPicks(state: GameState): void {
-  const pool = [...itemIds];
+  const pool = [...pickIds];
   state.shop.picks = state.shop.pendingLevels > 0 ? Array.from({ length: 3 }, () => {
     const index = Math.floor(state.rng.next() * pool.length);
     return pool.splice(index, 1)[0];

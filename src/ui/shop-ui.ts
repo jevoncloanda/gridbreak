@@ -1,6 +1,6 @@
-import { ITEMS } from '../engine/data/items';
+import { ITEM_EFFECT, ITEMS } from '../engine/data/items';
 import { RELIC_TIER_COLOR, RELICS } from '../engine/data/relics';
-import { WEAPONS } from '../engine/data/weapons';
+import { THERMITE_DURATION, WEAPONS } from '../engine/data/weapons';
 import {
   buyOffer, canBuyOffer, canRepair, chooseUpgrade, leaveShop, overchargeCost, overchargeWeapon, REPAIR_FRACTION, repairCost,
   repairHull, rerollCost, rerollShop, rerollUpgrades, sellRefund, sellWeapon, toggleLock, WEAPON_LIMIT,
@@ -9,7 +9,7 @@ import type { GameState, ItemId, RelicId, Stats, Tier, Weapon, WeaponId } from '
 import { SCRAP_ICON } from '../render/assets';
 import { WEAPON_COLOR } from '../render/sprites';
 import { gunArt, WEAPON_BLURB } from './gun-art';
-import { itemIcon, WEAPON_GLYPHS } from './icons';
+import { itemIcon, relicIcon, WEAPON_GLYPHS } from './icons';
 
 /** Inventory slot awaiting its second "Confirm sell" press, as `index:kind:tier`. */
 let armedSell: string | null = null;
@@ -53,6 +53,8 @@ window.addEventListener('keydown', event => {
 });
 
 function itemStats(item: ItemId): Stat[] {
+  const effect = ITEM_EFFECT[item];
+  if (effect) return effect.map(text => ({ text, tone: 'up' }));
   return Object.entries(ITEMS[item].stats).map(([stat, value]) => {
     const percent = percentage.has(stat);
     const amount = Number((value * (percent ? 100 : 1)).toFixed(2));
@@ -62,6 +64,9 @@ function itemStats(item: ItemId): Stat[] {
 
 function weaponStats(kind: WeaponId, tier: Tier): Stat[] {
   const w = WEAPONS[kind][tier];
+  if (w.burn) return [{ text: `${w.damage} burn/s` }, { text: `${THERMITE_DURATION}s patch` }, { text: `${w.cooldown}s cd` }];
+  if (w.meleeRadius) return [{ text: `${w.damage} dmg` }, { text: 'cleave 140°' }, { text: `${w.cooldown}s cd` }];
+  if (w.turretLife) return [{ text: `${w.turretDamage} dmg` }, { text: `sentry ${w.turretLife}s` }, { text: `${w.cooldown}s cd` }];
   const stats: Stat[] = [{ text: `${Number((w.damage / w.burst).toFixed(1))} dmg` }];
   if (w.shots > 1) stats.push({ text: `${w.shots} shots` });
   if (w.ricochets) stats.push({ text: `${w.burst}-round burst` });
@@ -148,7 +153,10 @@ function makeButton(label: string, action: () => void, disabled = false, cost?: 
   return button;
 }
 
-export function showShop(root: HTMLElement, state: GameState, refresh: () => void, sound: () => void): void {
+/** Armory foley: a generic click, a bolt-rack clack on a weapon buy, a heavier lock-in chord on Tier 3-4 merges. */
+export type ShopCue = 'shop' | 'buy' | 'merge';
+
+export function showShop(root: HTMLElement, state: GameState, refresh: () => void, sound: (cue: ShopCue) => void): void {
   const { shop, player } = state;
   const leveling = shop.pendingLevels > 0;
   const panel = el('section', `panel shop-panel ${leveling ? 'is-leveling' : 'is-offers'}`);
@@ -156,9 +164,10 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
   panel.setAttribute('aria-modal', 'true');
   panel.setAttribute('aria-labelledby', 'shop-heading');
 
-  const act = (change: () => boolean) => () => {
+  const act = (change: () => boolean, cue: ShopCue | (() => ShopCue) = 'shop') => () => {
     armedSell = null;
-    if (change()) { refresh(); sound(); }
+    const chosen = typeof cue === 'function' ? cue() : cue;
+    if (change()) { refresh(); sound(chosen); }
   };
 
   const head = el('header', 'shop-head');
@@ -233,7 +242,8 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
       const key = String(index + 1);
       let button: HTMLButtonElement;
       if (eligible) {
-        button = makeButton('Buy', act(() => buyOffer(state, index)), false, offer.price, key);
+        const cue: ShopCue = !weapon ? 'shop' : (merge ?? 0) >= 3 ? 'merge' : 'buy';
+        button = makeButton('Buy', act(() => buyOffer(state, index), cue), false, offer.price, key);
         button.classList.add('buy', 'primary');
         button.setAttribute('aria-label', `${name}: Buy ${offer.price} Salvage`);
       } else {
@@ -259,7 +269,7 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
       armedSell = null;
       toggleLock(state);
       refresh();
-      sound();
+      sound('shop');
     });
     lock.setAttribute('aria-pressed', String(shop.locked));
     lock.title = 'Keep unsold offers for the next shop';
@@ -279,7 +289,10 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
     if (ownedRelics.length) {
       const strip = el('div', 'relic-badges');
       for (const [id, tier] of ownedRelics) {
-        const chip = el('span', 'relic-chip', id === 'sling' ? `SLING ${slotLimit}/8` : `${RELICS[id].short} T${tier}`);
+        const chip = el('span', 'relic-chip');
+        const icon = el('span', 'relic-icon');
+        icon.innerHTML = relicIcon(id, tier);
+        chip.append(icon, id === 'sling' ? `SLING ${slotLimit}/8` : `${RELICS[id].short} T${tier}`);
         chip.style.setProperty('--relic-tier', RELIC_TIER_COLOR[tier]);
         chip.title = `${RELICS[id].name} (Tier ${tier}): ${RELICS[id].summary}`;
         strip.append(chip);
@@ -303,7 +316,7 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
       const upgrade = overchargeCost(state, index);
       const overcharge = upgrade === null
         ? makeButton('Max', () => undefined, true)
-        : makeButton(`T${tier + 1}`, act(() => overchargeWeapon(state, index)), player.scrap < upgrade, upgrade);
+        : makeButton(`T${tier + 1}`, act(() => overchargeWeapon(state, index), () => tier + 1 >= 3 ? 'merge' : 'buy'), player.scrap < upgrade, upgrade);
       overcharge.classList.add('overcharge');
       overcharge.setAttribute('aria-label', upgrade === null
         ? `${weaponName} Tier ${tier}: max tier`
@@ -314,7 +327,7 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
       const sell = makeButton(armed ? 'Confirm' : 'Sell', () => {
         if (armedSell !== key) { armedSell = key; refresh(); return; }
         armedSell = null;
-        if (sellWeapon(state, index)) sound();
+        if (sellWeapon(state, index)) sound('shop');
         refresh();
       }, lastWeapon);
       sell.append(' ', el('span', 'refund', `+${refund}`));

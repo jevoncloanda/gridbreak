@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createGame } from '../../engine/sim';
-import { defaultSave, parseSave, recordRun, runScore } from '../save';
+import { defaultSave, parseSave, recordRun, runScore, unlockBadges } from '../save';
 
 describe('save migration', () => {
   it('upgrades a Phase 6 save without losing records or settings', () => {
@@ -18,11 +18,28 @@ describe('save migration', () => {
     expect(parseSave(JSON.stringify(save))).toEqual(save);
   });
 
+  it('gives a legacy v1 save no badges and default volumes, and keeps valid ones', () => {
+    const legacy = parseSave(JSON.stringify({ highScore: 120, bestWave: 3 }));
+    expect(legacy).toMatchObject({ badges: [], sfxVolume: 0.8, musicVolume: 0.45 });
+    const kept = parseSave(JSON.stringify({ badges: ['first_clear', 'door_kicker', 'first_clear'], sfxVolume: 0.3, musicVolume: 0 }));
+    expect(kept).toMatchObject({ badges: ['first_clear', 'door_kicker'], sfxVolume: 0.3, musicVolume: 0 });
+    const corrupt = parseSave(JSON.stringify({ badges: 'all', sfxVolume: 'loud', musicVolume: 7 }));
+    expect(corrupt).toMatchObject({ badges: [], sfxVolume: 0.8, musicVolume: 1 });
+    expect(parseSave(JSON.stringify({ badges: ['__proto__', 42, null, 'twin_slayer'] })).badges).toEqual(['twin_slayer']);
+  });
+
+  it('unlocks a badge once and reports only new ones', () => {
+    const save = defaultSave();
+    expect(unlockBadges(save, ['full_kit'])).toEqual(['full_kit']);
+    expect(unlockBadges(save, ['full_kit', 'daily_op'])).toEqual(['daily_op']);
+    expect(save.badges).toEqual(['full_kit', 'daily_op']);
+  });
+
   it('gives a legacy v1 save empty boss and Daily records', () => {
     const legacy = { highScore: 900, bestWave: 11, muted: false, shake: true, runs: 4, victories: 1, kills: 300,
       bestWaveByDifficulty: { standard: 11, hardcore: 3 }, weapon: 'arc', difficulty: 'standard' };
     const save = parseSave(JSON.stringify(legacy));
-    expect(save).toEqual({ ...legacy, bestBoss: { standard: 0, hardcore: 0 }, dailyBest: null });
+    expect(save).toEqual({ ...legacy, bestBoss: { standard: 0, hardcore: 0 }, dailyBest: null, badges: [], sfxVolume: 0.8, musicVolume: 0.45 });
   });
 
   it('drops corrupt boss and Daily records without throwing', () => {

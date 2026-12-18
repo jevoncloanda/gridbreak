@@ -8,7 +8,11 @@ import { Synth } from './audio/synth';
 import { Effects } from './render/effects';
 import { ArenaCanvas, viewExtent } from './render/canvas';
 import { assetFiles, assetUrl, loadAssets } from './render/assets';
-import { loadSave, recordRun, writeSave, type RunTally } from './storage/save';
+import { loadSave, recordRun, unlockBadges, writeSave, type RunTally } from './storage/save';
+import { earnedBadges, type BadgeId } from './engine/data/badges';
+import { waveDefinition } from './engine/data/waves';
+import { BadgeToast } from './ui/toast';
+import type { MusicMode } from './audio/synth';
 import { Hud } from './ui/hud';
 import { showMenu } from './ui/menus';
 import { readSeedParam, replaceSeedParam, seedLink } from './ui/share';
@@ -33,12 +37,15 @@ const fullLoadoutSlots = fullLoadoutParam === '8' ? 8 : WEAPON_LIMIT;
 const testBoss = override !== undefined && params.get('testBoss') === '1';
 const testDusk = override !== undefined && params.get('testDusk') === '1';
 const testLevelUp = override !== undefined && params.get('testLevelUp') === '1';
+/** Test-only: stock the first Armory with the new weapons and trigger items, so layout checks see them. */
+let testOffers = override !== undefined && params.get('testOffers') === '1';
 const save = loadSave();
 const synth = new Synth();
 const effects = new Effects();
 const install = new PwaInstall();
 const scorches = effects.forEachScorch.bind(effects);
 synth.setMuted(save.muted);
+synth.setVolumes(save.sfxVolume, save.musicVolume);
 window.addEventListener('pointerdown', () => synth.unlock());
 window.addEventListener('keydown', () => synth.unlock());
 let state = createGame(1, override);
@@ -49,6 +56,19 @@ let sharedCode = readSeedParam(location.search);
 let runCode = sharedCode ?? randomCode();
 /** The UTC date of the current Daily Challenge run, or null for a normal run. */
 let runDaily: string | null = null;
+/** Medals first unlocked during the current run, shown on its Run Breakdown. */
+let runBadges: BadgeId[] = [];
+const toast = new BadgeToast();
+/** Unlocks any newly earned medals, saves them and announces each with a slim toast. */
+function checkBadges(): void {
+  if (title) return;
+  const fresh = unlockBadges(save, earnedBadges(state, runDaily !== null));
+  if (!fresh.length) return;
+  writeSave(save);
+  runBadges.push(...fresh);
+  toast.show(fresh);
+  synth.play('badge');
+}
 loadAssets().then(assets => {
   canvas.setAssets(assets);
   canvas.prewarm(ctx => effects.prewarm(ctx));
@@ -66,6 +86,7 @@ if (override !== undefined) (window as Window & { __gridbreakEnd?: (kind: 'dead'
   paused = false;
   recordRun(save, state, tally, true, runDaily ?? undefined);
   writeSave(save);
+  checkBadges();
   refresh();
 };
 let modalToken = 0;
@@ -89,6 +110,14 @@ function randomCode(): string {
 }
 const today = () => utcDateKey(Date.now());
 function running() { return !title && !paused && !rotateGuard.blocked && state.phase === 'wave'; }
+/** Calm in menus and the Armory, a driving pulse in combat, tense in a wave's last 10 s or once a boss enrages. */
+function musicMode(): MusicMode {
+  if (!running()) return 'calm';
+  const duration = state.waveDurationOverride ?? waveDefinition(state.wave).duration;
+  if (duration - state.time <= 10 && duration >= 15) return 'tense';
+  for (const e of state.enemies) if (e.kind === 'apex' && e.hp > 0 && (e.phase2 || e.bonded)) return 'tense';
+  return 'combat';
+}
 /** Play / Restart: the shared seed while one is locked, otherwise a fresh random map. */
 function restart() { startRun(sharedCode ?? randomCode(), null); }
 function startRun(code: string, daily: string | null) {
@@ -125,6 +154,7 @@ function startRun(code: string, daily: string | null) {
   }
   state.events = [];
   tally = { kills: 0, won: false };
+  runBadges = [];
   save.runs++;
   writeSave(save);
   effects.reset();
@@ -154,7 +184,19 @@ function refresh() {
     setTimeout(() => { if (token === modalToken) modal.replaceChildren(); }, 500);
     return;
   }
-  if (!title && !paused && state.phase === 'shop') { showShop(modal, state, refresh, () => synth.play('shop')); return; }
+  if (!title && !paused && state.phase === 'shop') {
+    // Armory purchases can complete medals (8/8 slots), so check after every shop change.
+    checkBadges();
+    if (testOffers) {
+      testOffers = false;
+      state.shop.slots = [
+        { kind: 'weapon', weapon: 'thermite', tier: 1, price: 30 }, { kind: 'weapon', weapon: 'turret', tier: 2, price: 40 },
+        { kind: 'item', item: 'adrenaline_rig', price: 25 }, { kind: 'item', item: 'breacher_boots', price: 22 },
+      ];
+    }
+    showShop(modal, state, refresh, cue => synth.play(cue));
+    return;
+  }
   const view = title ? 'title' : paused ? 'pause' : state.phase === 'victory' ? 'victory' : 'dead';
   const todayKey = today();
   showMenu(modal, view, state, save, loading, {
@@ -166,10 +208,15 @@ function refresh() {
     playAgain: () => startRun(randomCode(), null),
     replay: () => startRun(runCode, runDaily),
     loadout: choice => { Object.assign(save, choice); writeSave(save); },
+    volume: (bus, value, commit) => {
+      if (bus === 'sfx') save.sfxVolume = value; else save.musicVolume = value;
+      synth.setVolumes(save.sfxVolume, save.musicVolume);
+      if (commit) { writeSave(save); if (bus === 'sfx') synth.play('pickup'); }
+    },
   }, {
     code: runCode, daily: runDaily, shared: sharedCode, today: todayKey, todayCode: dailySeedCode(todayKey),
     link: () => seedLink(runCode),
-  }, install.button);
+  }, install.button, title ? [] : runBadges);
 }
 const movement = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'];
 const dashKeys = ['Space', 'ShiftLeft', 'ShiftRight'];
@@ -207,20 +254,32 @@ function frame(now: number) {
       synth.setIndoors(Boolean(landmarkAt(state)));
       for (const event of events) {
         switch (event.type) {
-          case 'fire': synth.play(event.weapon); break;
+          case 'fire':
+            synth.play(event.weapon);
+            // Tiny delayed brass pings after automatic and pump bursts.
+            if (event.weapon === 'arc' || event.weapon === 'coil' || event.weapon === 'scatter') synth.play('clink');
+            break;
           case 'hit': synth.play(event.crit ? 'crit' : 'hit'); break;
           case 'hurt': if (event.damage >= 1) synth.play('hurt'); break;
           case 'scrap': case 'dash': case 'level': case 'boss': synth.play(event.type); break;
-          case 'pickup': synth.play('pickup'); break;
+          case 'pickup': synth.play(event.kind === 'relic' ? 'relic' : 'pickup'); break;
           case 'barrel_boom': synth.play('boom'); break;
           case 'impact': if (event.surface) synth.play(event.surface); break;
           case 'shockwave': synth.play('shockwave'); break;
+          case 'lock': synth.play('lock'); break;
+          case 'whistle': synth.play('whistle'); break;
+          case 'phase2': synth.play('klaxon'); break;
+          case 'turret': synth.play('sentry'); break;
         }
       }
+      const p = state.player;
+      if (p.hp > 0 && p.hp < p.stats.maxHp * 0.25) synth.play('heartbeat');
+      if (Math.floor(state.time * 2) !== Math.floor((state.time - FIXED_DT) * 2)) checkBadges();
       if (effects.hitStop > 0) accumulator = 0;
       if (state.phase !== 'wave') {
         recordRun(save, state, tally, true, runDaily ?? undefined);
         writeSave(save);
+        checkBadges();
         // Each wave starts on a clean floor.
         effects.clearDecals();
         refresh();
@@ -230,6 +289,7 @@ function frame(now: number) {
     touch.update(state);
   }
   if (!paused) effects.update(elapsed);
+  synth.updateMusic(musicMode());
   canvas.draw(state, paused ? 0 : elapsed, {
     offset: save.shake ? effects.offset : undefined, flash: effects.flash,
     recoil: effects.recoil, recoilWeapon: effects.recoilWeapon,

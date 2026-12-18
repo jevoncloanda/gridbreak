@@ -12,7 +12,8 @@ import { ThreatChevrons } from './threats';
 import { LruCache } from './lru';
 import {
   drawBarrel, drawDestructible, drawEnemyBase, drawEnemyGear, drawEnemyVector, drawGem, drawHazard, drawObjective, drawPickup,
-  drawPlayerBase, drawPlayerGear, drawPlayerLoadout, drawPlayerVector, drawProjectile, drawShadow, drawSprite, drawWarning, type Pose,
+  drawPlayerBase, drawPlayerGear, drawPlayerLoadout, drawPlayerVector, drawProjectile, drawReconMark, drawShadow, drawSprite,
+  drawTethers, drawTurret, drawWarning, type Pose,
 } from './sprites';
 import { canopyOf, drawCanopy, PALETTE, paintWorld, type Canopy } from './world-art';
 
@@ -348,7 +349,9 @@ export class ArenaCanvas {
     }
     for (const hazard of state.hazards) drawHazard(ctx, hazard, time);
     if (state.objective) drawObjective(ctx, state.objective, time);
+    for (const enemy of live) if (enemy.kind === 'apex') drawTethers(ctx, enemy, live, time);
     for (const enemy of live) drawEnemyBase(ctx, enemy, time);
+    for (const turret of state.turrets) drawTurret(ctx, turret, time);
     drawPlayerBase(ctx, player, time);
     for (const enemy of live) drawShadow(ctx, enemy.x, enemy.y, enemy.radius);
     drawShadow(ctx, player.x, player.y, player.radius);
@@ -372,6 +375,7 @@ export class ArenaCanvas {
           enemy.kind === 'brute' || enemy.kind === 'apex' || enemy.kind === 'shielder' || enemy.kind === 'suppressor' ? 0.035 : 0.06);
       }
       drawEnemyGear(ctx, enemy, track.angle, time);
+      if (enemy.marked) drawReconMark(ctx, enemy, time);
     }
 
     const aim = this.aim(world, player, live);
