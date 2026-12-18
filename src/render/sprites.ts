@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 
 import { CHARGE_TELEGRAPH, SPAWN_TELEGRAPH } from '../engine/data/enemies';
-import type { Enemy, EnemyId, Gem, Player, Projectile, WeaponId } from '../engine/types';
+import type { Enemy, EnemyId, Gem, Player, Projectile, Tier, Weapon, WeaponId } from '../engine/types';
 import type { Sprite } from './assets';
 
 type Context = CanvasRenderingContext2D;
@@ -195,12 +195,23 @@ export function drawPlayerBase(ctx: Context, player: Player, time: number): void
   const heading = Math.atan2(player.heading.y, player.heading.x);
   const r = player.radius;
   if (player.dashTime > 0) {
+    let agile = false;
+    for (let i = 0; i < player.items.length; i++) {
+      const id = player.items[i];
+      if (id === 'lightFrame' || id === 'phase') { agile = true; break; }
+    }
     ctx.save();
     ctx.rotate(heading);
     ctx.beginPath();
     ctx.ellipse(-r * 1.2, 0, r * 2.6, r * 0.85, 0, 0, TAU);
-    ctx.fillStyle = 'rgba(115, 234, 255, 0.3)';
+    ctx.fillStyle = agile ? 'rgba(94, 240, 168, 0.36)' : 'rgba(115, 234, 255, 0.3)';
     ctx.fill();
+    if (agile) {
+      ctx.beginPath();
+      ctx.ellipse(-r * 1.9, 0, r * 1.4, r * 0.55, 0, 0, TAU);
+      ctx.fillStyle = 'rgba(167, 243, 208, 0.28)';
+      ctx.fill();
+    }
     ctx.restore();
   }
   ring(ctx, 0, 0, r + 5);
@@ -242,6 +253,318 @@ export function drawPlayerVector(ctx: Context, player: Player, angle: number, fl
   ctx.fillStyle = '#d9faff';
   ctx.fill();
   ctx.restore();
+}
+
+const TIER_ACCENT: Record<Tier, string> = {
+  1: '#8e99a6',
+  2: '#4ea6ff',
+  3: '#b77bff',
+  4: '#ffc23d',
+};
+
+/** Symmetric tactical mount positions (local x, y relative to player heading/aim) for slots 0..5. */
+const WEAPON_MOUNTS: readonly (readonly [number, number])[] = [
+  [8.5, 4.0],    // Slot 0: primary front aim mount
+  [3.0, -15.5],  // Slot 1: left flank tactical rig
+  [3.0, 15.5],   // Slot 2: right flank tactical rig
+  [-9.5, -15.0], // Slot 3: rear-left shoulder mount
+  [-9.5, 15.0],  // Slot 4: rear-right shoulder mount
+  [-15.5, 0.0],  // Slot 5: dorsal rear mount
+];
+
+/**
+ * Deterministic layered Canvas overlays for equipped passive gear/modules on the soldier.
+ * Zero per-frame allocations and zero shadowBlur.
+ */
+export function drawPlayerGear(ctx: Context, player: Player, angle: number): void {
+  const items = player.items;
+  if (!items.length) return;
+  let hasVest = false, hasHeavy = false, hasAmmo = false, hasMobility = false;
+  for (let i = 0; i < items.length; i++) {
+    const id = items[i];
+    if (id === 'plating' || id === 'shield') hasVest = true;
+    else if (id === 'bulwark') hasHeavy = true;
+    else if (id === 'capacitor' || id === 'amplifier') hasAmmo = true;
+    else if (id === 'lightFrame' || id === 'phase') hasMobility = true;
+  }
+  if (!hasVest && !hasHeavy && !hasAmmo && !hasMobility) return;
+
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  ctx.rotate(angle);
+
+  // Body Armor / Ballistic Plates: tan/olive ceramic plate carrier vest over torso.
+  if (hasVest) {
+    ctx.fillStyle = '#7b8256';
+    ctx.strokeStyle = '#14181c';
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(-6.5, -8.5, 12, 17);
+    ctx.strokeRect(-6.5, -8.5, 12, 17);
+    ctx.fillStyle = '#5c6340';
+    ctx.fillRect(-4, -6, 7.5, 12);
+    // Shoulder straps
+    ctx.fillStyle = '#363b2d';
+    ctx.fillRect(-7.5, -7.5, 13.5, 2.2);
+    ctx.fillRect(-7.5, 5.3, 13.5, 2.2);
+  }
+
+  // Heavy Plates: thicker dark-steel angled shoulder & chest plates.
+  if (hasHeavy) {
+    ctx.fillStyle = '#353d47';
+    ctx.strokeStyle = '#10141a';
+    ctx.lineWidth = 1.3;
+    // Left & right angled pauldron plates
+    ctx.beginPath();
+    ctx.moveTo(-6, -12.5); ctx.lineTo(5, -11.5); ctx.lineTo(4, -7); ctx.lineTo(-7, -8.5);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-6, 12.5); ctx.lineTo(5, 11.5); ctx.lineTo(4, 7); ctx.lineTo(-7, 8.5);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    // Chest bevel plate
+    ctx.fillStyle = '#4e5966';
+    ctx.fillRect(0.5, -5.5, 5.5, 11);
+    ctx.strokeRect(0.5, -5.5, 5.5, 11);
+  }
+
+  // Speed Loader / Hollow Points: brass magazine pouch / ammo belt trim on torso.
+  if (hasAmmo) {
+    ctx.fillStyle = '#24292e';
+    ctx.fillRect(-2.5, -7, 4, 14);
+    ctx.fillStyle = '#d4a644';
+    ctx.fillRect(-1.8, -5.8, 2.6, 2.2);
+    ctx.fillRect(-1.8, -1.1, 2.6, 2.2);
+    ctx.fillRect(-1.8, 3.6, 2.6, 2.2);
+  }
+
+  // Light Kit / Evasion Drills: high-mobility shoulder trim stripes.
+  if (hasMobility) {
+    ctx.fillStyle = '#5ef0a8';
+    ctx.fillRect(-4.5, -10.5, 7.5, 1.8);
+    ctx.fillRect(-4.5, 8.7, 7.5, 1.8);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Draws one top-down procedural weapon model in local space (+X = muzzle) with
+ * distinct Tier 1-4 hardware evolution. Returns barrel tip X coordinate.
+ */
+function drawWeaponModel(ctx: Context, weapon: Weapon, hasRedDot: boolean): number {
+  const { kind, tier } = weapon;
+  const accent = TIER_ACCENT[tier];
+  const dark = '#12161b';
+  const poly = '#252a30';
+  const steel = '#454d56';
+  const wood = '#8f5d34';
+
+  let bodyLen = 13;
+  let bodyHalfW = 2.1;
+  let barrelLen = 4;
+  let barrelHalfW = 1.1;
+
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = dark;
+
+  switch (kind) {
+    case 'pulse': // Glock 17: compact squared slide
+      bodyLen = 11.5; bodyHalfW = 1.9; barrelLen = 2.5; barrelHalfW = 1.0;
+      ctx.fillStyle = steel;
+      ctx.fillRect(-2, -bodyHalfW, bodyLen, bodyHalfW * 2);
+      ctx.strokeRect(-2, -bodyHalfW, bodyLen, bodyHalfW * 2);
+      ctx.fillStyle = poly;
+      ctx.fillRect(bodyLen - 2, -barrelHalfW, barrelLen, barrelHalfW * 2);
+      break;
+    case 'scatter': // M870: wide receiver, twin barrel/tube, pump forend
+      bodyLen = 15; bodyHalfW = 2.5; barrelLen = 7; barrelHalfW = 1.5;
+      ctx.fillStyle = '#5a6342';
+      ctx.fillRect(-5, -2.1, 5, 4.2);
+      ctx.fillStyle = steel;
+      ctx.fillRect(0, -bodyHalfW, 8.5, bodyHalfW * 2);
+      ctx.strokeRect(0, -bodyHalfW, 8.5, bodyHalfW * 2);
+      ctx.fillStyle = steel;
+      ctx.fillRect(8.5, -barrelHalfW, barrelLen, barrelHalfW * 2);
+      ctx.fillStyle = WEAPON_COLOR.scatter;
+      ctx.fillRect(7.5, -2.3, 5.5, 4.6);
+      ctx.strokeRect(7.5, -2.3, 5.5, 4.6);
+      bodyLen = 8.5;
+      break;
+    case 'arc': // MP5: compact SMG body, side curved mag hint, slim handguard
+      bodyLen = 13; bodyHalfW = 2.1; barrelLen = 5; barrelHalfW = 1.1;
+      ctx.fillStyle = poly;
+      ctx.fillRect(-3.5, -1.6, 3.5, 3.2);
+      ctx.fillStyle = steel;
+      ctx.fillRect(0, -bodyHalfW, bodyLen, bodyHalfW * 2);
+      ctx.strokeRect(0, -bodyHalfW, bodyLen, bodyHalfW * 2);
+      ctx.fillStyle = poly;
+      ctx.fillRect(bodyLen, -barrelHalfW, barrelLen, barrelHalfW * 2);
+      // Curved side mag hint
+      ctx.fillStyle = '#31373f';
+      ctx.fillRect(5, 1.8, 3.2, 3.2);
+      break;
+    case 'rail': // M24 DMR: long stock, heavy long barrel, top scope tube
+      bodyLen = 14; bodyHalfW = 2.0; barrelLen = 11; barrelHalfW = 1.1;
+      ctx.fillStyle = '#5c6543';
+      ctx.fillRect(-6, -2.0, 8, 4.0);
+      ctx.fillStyle = steel;
+      ctx.fillRect(2, -bodyHalfW, 12, bodyHalfW * 2);
+      ctx.strokeRect(2, -bodyHalfW, 12, bodyHalfW * 2);
+      ctx.fillStyle = '#383f47';
+      ctx.fillRect(14, -barrelHalfW, barrelLen, barrelHalfW * 2);
+      // Scope tube
+      ctx.fillStyle = poly;
+      ctx.fillRect(3, -1.4, 9.5, 2.8);
+      break;
+    case 'cryo': // Riot Launcher: wide cylindrical drum & stubby thick 40mm barrel
+      bodyLen = 11; bodyHalfW = 3.2; barrelLen = 6.5; barrelHalfW = 2.2;
+      ctx.fillStyle = poly;
+      ctx.fillRect(-4, -1.8, 5, 3.6);
+      ctx.fillStyle = steel;
+      ctx.beginPath();
+      ctx.arc(4.5, 0, 3.8, 0, TAU);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#5b6442';
+      ctx.fillRect(7.5, -barrelHalfW, barrelLen, barrelHalfW * 2);
+      ctx.strokeRect(7.5, -barrelHalfW, barrelLen, barrelHalfW * 2);
+      bodyLen = 7.5;
+      break;
+    case 'coil': // AK-47: wood stock & handguard, steel receiver, brake
+      bodyLen = 14; bodyHalfW = 2.2; barrelLen = 7.5; barrelHalfW = 1.15;
+      ctx.fillStyle = wood;
+      ctx.fillRect(-5.5, -2.0, 6, 4.0);
+      ctx.fillStyle = steel;
+      ctx.fillRect(0.5, -bodyHalfW, 8.5, bodyHalfW * 2);
+      ctx.strokeRect(0.5, -bodyHalfW, 8.5, bodyHalfW * 2);
+      ctx.fillStyle = '#a8713e';
+      ctx.fillRect(9, -2.0, 5.5, 4.0);
+      ctx.fillStyle = steel;
+      ctx.fillRect(14.5, -barrelHalfW, barrelLen, barrelHalfW * 2);
+      bodyLen = 14.5;
+      break;
+  }
+
+  let tipX = bodyLen + barrelLen;
+
+  // Tier 2+: extended mag/foregrip + blue/tier-anodized top rail accent.
+  if (tier >= 2) {
+    ctx.fillStyle = poly;
+    ctx.fillRect(3.5, 2.0, 3.4, 2.6);
+    ctx.fillStyle = accent;
+    ctx.fillRect(1.5, -0.8, Math.max(6, bodyLen * 0.65), 1.6);
+  }
+
+  // Tier 3+: suppressor/compensator barrel extension + compact optic box + violet/gold trim.
+  if (tier >= 3) {
+    const extLen = 5.5;
+    ctx.fillStyle = poly;
+    ctx.fillRect(tipX - 0.5, -1.55, extLen, 3.1);
+    ctx.strokeRect(tipX - 0.5, -1.55, extLen, 3.1);
+    ctx.fillStyle = accent;
+    ctx.fillRect(tipX + 1.8, -1.4, 1.3, 2.8);
+    // Compact optic box on receiver
+    ctx.fillStyle = dark;
+    ctx.fillRect(2.5, -1.7, 4.6, 3.4);
+    ctx.fillStyle = accent;
+    ctx.fillRect(3.4, -0.9, 2.8, 1.8);
+    tipX += extLen - 0.5;
+  }
+
+  // Tier 4: heavy drum mag + fluted rail-wrapped barrel + gold/brass receiver trim + muzzle accent.
+  if (tier >= 4) {
+    ctx.fillStyle = steel;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.arc(5.5, 3.4, 2.8, 0, TAU);
+    ctx.fill(); ctx.stroke();
+    // Gold/brass receiver trim & fluted shroud
+    ctx.fillStyle = accent;
+    ctx.fillRect(0.5, -bodyHalfW - 0.3, Math.max(8, bodyLen * 0.8), 1.1);
+    ctx.fillRect(0.5, bodyHalfW - 0.8, Math.max(8, bodyLen * 0.8), 1.1);
+    ctx.fillRect(tipX - 1.2, -1.6, 1.8, 3.2);
+  }
+
+  // Red Dot Sight passive item: visible glowing red optic dot + short laser sightline.
+  if (hasRedDot) {
+    ctx.strokeStyle = 'rgba(255, 58, 72, 0.34)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(tipX, 0);
+    ctx.lineTo(tipX + 64, 0);
+    ctx.stroke();
+    ctx.fillStyle = '#ff3b4a';
+    ctx.beginPath();
+    ctx.arc(5.2, 0, 1.45, 0, TAU);
+    ctx.fill();
+  }
+
+  return tipX;
+}
+
+/**
+ * Draws ALL equipped weapons (slots 0..5): primary at front aim mount, additional weapons
+ * in symmetric tactical flanking mounts around the soldier, each with independent aim,
+ * recoil kick, Tier 1-4 model, and muzzle flash.
+ */
+export function drawPlayerLoadout(
+  ctx: Context,
+  player: Player,
+  primaryAngle: number,
+  slotRecoil?: Float32Array,
+  slotAngle?: Float32Array,
+  slotHasAim?: Uint8Array,
+): void {
+  const weapons = player.weapons;
+  if (!weapons.length) return;
+  let hasRedDot = false;
+  for (let i = 0; i < player.items.length; i++) {
+    if (player.items[i] === 'scope') { hasRedDot = true; break; }
+  }
+  const cosP = Math.cos(primaryAngle), sinP = Math.sin(primaryAngle);
+  const count = Math.min(weapons.length, WEAPON_MOUNTS.length);
+
+  // Draw flanking mounts first (slots 1..5), then primary (slot 0) cleanly on top.
+  for (let pass = 0; pass < 2; pass++) {
+    const start = pass === 0 ? 1 : 0;
+    const end = pass === 0 ? count : 1;
+    for (let i = start; i < end; i++) {
+      const weapon = weapons[i];
+      const [lx, ly] = WEAPON_MOUNTS[i];
+      const wx = player.x + cosP * lx - sinP * ly;
+      const wy = player.y + sinP * lx + cosP * ly;
+      const recoil = slotRecoil ? slotRecoil[i] : 0;
+      const kick = recoil * recoil * 3.4;
+      const aim = i === 0
+        ? primaryAngle
+        : (slotHasAim && slotHasAim[i] && slotAngle ? slotAngle[i] : primaryAngle);
+
+      ctx.save();
+      ctx.translate(wx, wy);
+      // Subtle tactical rig anchor for flanking mounts so they read as intentional harnesses.
+      if (i > 0) {
+        ctx.fillStyle = 'rgba(18, 22, 26, 0.72)';
+        ctx.strokeStyle = TIER_ACCENT[weapon.tier];
+        ctx.lineWidth = 1;
+        ring(ctx, 0, 0, 3.2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.rotate(aim);
+      if (kick > 0) ctx.translate(-kick, 0);
+      const scale = i === 0 ? 1 : 0.84;
+      ctx.scale(scale, scale);
+      const tipX = drawWeaponModel(ctx, weapon, i === 0 && hasRedDot);
+      ctx.restore();
+
+      if (recoil > 0.35) {
+        const muzzleDist = tipX * scale - kick;
+        const cosA = Math.cos(aim), sinA = Math.sin(aim);
+        drawMuzzle(ctx, wx + cosA * muzzleDist, wy + sinA * muzzleDist, aim, weapon.kind, recoil - 0.35);
+      }
+    }
+  }
 }
 
 /** Brief starburst at the gun tip, in world space. */

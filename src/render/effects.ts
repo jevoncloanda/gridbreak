@@ -62,6 +62,10 @@ export class Effects {
   recoil = 0;
   /** Weapon that fired most recently, for the muzzle-flash colour. */
   recoilWeapon: WeaponId = 'pulse';
+  /** Per-slot recoil (0..1) and last fired aim angle for multi-weapon rig rendering (6 slots, zero allocations). */
+  readonly slotRecoil = new Float32Array(6);
+  readonly slotAngle = new Float32Array(6);
+  readonly slotHasAim = new Uint8Array(6);
 
   private readonly flashing = new Set<number>();
   private readonly flashTimes = new Map<number, number>();
@@ -124,6 +128,14 @@ export class Effects {
         case 'fire': {
           this.recoil = 1;
           this.recoilWeapon = event.weapon;
+          const slot = event.slot ?? 0;
+          if (slot >= 0 && slot < 6) {
+            this.slotRecoil[slot] = 1;
+            if (event.angle !== undefined) {
+              this.slotAngle[slot] = event.angle;
+              this.slotHasAim[slot] = 1;
+            }
+          }
           this.burst(event.x, event.y, COLORS[event.weapon], event.weapon === 'coil' || event.weapon === 'scatter' ? 7 : 4, 70);
           if (event.weapon === 'coil') this.impact(shake, 1.5, 0.06, 0);
           // Ejected brass lands to the shooter's right, a little behind.
@@ -149,7 +161,11 @@ export class Effects {
     this.particles.update(dt);
     this.numbers.update(dt);
     this.traces.update(dt);
-    this.recoil = Math.max(0, this.recoil - dt / RECOIL_TIME);
+    const decay = dt / RECOIL_TIME;
+    this.recoil = Math.max(0, this.recoil - decay);
+    for (let i = 0; i < 6; i++) {
+      if (this.slotRecoil[i] > 0) this.slotRecoil[i] = Math.max(0, this.slotRecoil[i] - decay);
+    }
     for (let i = 0; i < this.particles.count; i++) {
       const p = this.particles.entries[i];
       p.x += p.vx * dt;
@@ -293,6 +309,9 @@ export class Effects {
     this.clearDecals();
     this.hitStop = 0;
     this.recoil = 0;
+    this.slotRecoil.fill(0);
+    this.slotAngle.fill(0);
+    this.slotHasAim.fill(0);
   }
 
   private decal(kind: DecalKind, x: number, y: number, size: number): void {

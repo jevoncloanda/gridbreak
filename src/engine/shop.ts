@@ -51,6 +51,7 @@ function rollPicks(state: GameState): void {
 
 function applyItem(state: GameState, item: ItemId): void {
   const { player } = state;
+  player.items.push(item);
   const changes = ITEMS[item].stats;
   for (const stat of Object.keys(changes) as (keyof Stats)[]) {
     player.stats[stat] += changes[stat] ?? 0;

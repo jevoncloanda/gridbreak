@@ -5,7 +5,7 @@ export interface Stats { maxHp: number; speed: number; armor: number; dodge: num
 export type WeaponId = 'pulse' | 'scatter' | 'arc' | 'rail' | 'cryo' | 'coil';
 export type Tier = 1 | 2 | 3 | 4;
 export interface Weapon { kind: WeaponId; tier: Tier; cooldown: number }
-export interface Player extends Body { hp: number; stats: Stats; dashTime: number; dashCooldown: number; heading: Vec; weapons: Weapon[]; scrap: number; xp: number; level: number }
+export interface Player extends Body { hp: number; stats: Stats; dashTime: number; dashCooldown: number; heading: Vec; weapons: Weapon[]; items: ItemId[]; scrap: number; xp: number; level: number }
 export type EnemyId = 'swarmer' | 'brute' | 'spitter' | 'charger' | 'splitter' | 'apex';
 export interface Enemy extends Body { id: number; kind: EnemyId; hp: number; damage: number; speed: number; spawnTime: number; slow: number; impulse: Vec; actionTime: number; chargeTell: number; chargeTime: number; chargeHeading: Vec; /** Committed slide direction (-1 or 1) while pressed against cover; 0 when free. */ slide?: number }
 export interface Projectile extends Body { velocity: Vec; damage: number; life: number; pierce: number; slow: number; hostile: boolean; hit: number[] }
@@ -24,7 +24,7 @@ export type FrameEvent =
   | { type: 'kill'; kind: EnemyId; x: number; y: number }
   | { type: 'dash'; x: number; y: number; heading: Vec }
   | { type: 'hurt'; damage: number }
-  | { type: 'fire'; weapon: WeaponId; x: number; y: number }
+  | { type: 'fire'; weapon: WeaponId; x: number; y: number; slot?: number; angle?: number }
   | { type: 'beam'; weapon: WeaponId; from: Vec; to: Vec }
   | { type: 'impact'; x: number; y: number; hostile: boolean }
   | { type: 'scrap' | 'level' | 'boss' };

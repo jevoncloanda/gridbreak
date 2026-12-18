@@ -92,7 +92,8 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
     return hasTargets;
   }
 
-  for (const w of p.weapons) {
+  for (let slot = 0; slot < p.weapons.length; slot++) {
+    const w = p.weapons[slot];
     w.cooldown = Math.max(0, w.cooldown - dt);
     if (w.cooldown > 1e-12 || p.hp <= 0 || !indexTargets()) continue;
     const def = WEAPONS[w.kind][w.tier];
@@ -102,7 +103,9 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
     const crit = Math.max(0, Math.min(1, p.stats.crit));
     const critical = crit > 0 && state.rng.next() < crit;
     const damage = def.damage * p.stats.damage * (critical ? 2 : 1);
-    state.events?.push({ type: 'fire', weapon: w.kind, x: p.x, y: p.y });
+    const dx = target.x - p.x, dy = target.y - p.y;
+    const fireAngle = dx || dy ? Math.atan2(dy, dx) : Math.atan2(p.heading.y, p.heading.x);
+    state.events?.push({ type: 'fire', weapon: w.kind, x: p.x, y: p.y, slot, angle: fireAngle });
     if (!def.speed) {
       let from: Body = p;
       let next: Enemy | undefined = target;
@@ -116,10 +119,8 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
       }
       continue;
     }
-    const dx = target.x - p.x, dy = target.y - p.y;
-    const aim = dx || dy ? Math.atan2(dy, dx) : Math.atan2(p.heading.y, p.heading.x);
     for (let i = 0; i < def.shots; i++) {
-      const angle = aim + (i - (def.shots - 1) / 2) * def.spread;
+      const angle = fireAngle + (i - (def.shots - 1) / 2) * def.spread;
       const shot: CombatProjectile = {
         x: p.x, y: p.y, radius: 3,
         velocity: { x: Math.cos(angle) * def.speed, y: Math.sin(angle) * def.speed },

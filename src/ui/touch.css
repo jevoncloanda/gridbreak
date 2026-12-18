@@ -1,6 +1,90 @@
 #touch { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
-.stick-zone { position: absolute; left: 0; bottom: 0; width: 57%; height: 57%; pointer-events: auto; touch-action: none; }
+.stick-zone {
+  position: absolute;
+  left: env(safe-area-inset-left, 0px);
+  bottom: env(safe-area-inset-bottom, 0px);
+  width: 55%;
+  height: 62%;
+  pointer-events: auto;
+  touch-action: none;
+}
 .stick-base, .stick-knob { position: fixed; border: 1px solid #38bdf8; border-radius: 50%; pointer-events: none; }
 .stick-base { width: 96px; height: 96px; margin: -48px; background: #0b0f1788; }
 .stick-knob { position: absolute; width: 36px; height: 36px; left: 50%; top: 50%; margin: -18px; background: #38bdf866; }
-.touch-dash { position: absolute; bottom: max(30px, env(safe-area-inset-bottom)); right: max(24px, env(safe-area-inset-right)); min-height: 64px; min-width: 72px; pointer-events: auto; touch-action: none; }
+
+.touch-dash {
+  position: absolute;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  width: clamp(78px, 21vh, 108px);
+  height: clamp(78px, 21vh, 108px);
+  min-width: 78px;
+  min-height: 78px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid #59636e;
+  background: radial-gradient(circle at 50% 35%, rgba(44, 52, 60, .92), rgba(18, 22, 26, .92));
+  color: #eef0ea;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .12);
+  transition: transform .08s ease-out, border-color .14s ease-out, box-shadow .14s ease-out;
+}
+.touch-dash.is-ready {
+  border-color: #f0b643;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .55), 0 0 18px rgba(240, 182, 67, .35), inset 0 1px 0 rgba(255, 236, 179, .24);
+}
+.touch-dash.is-cooling {
+  border-color: #464e56;
+  color: #aeb6be;
+}
+.touch-dash.is-pressed, .touch-dash:active {
+  transform: scale(0.93);
+}
+.dash-ring {
+  position: absolute;
+  inset: -2px;
+  width: calc(100% + 4px);
+  height: calc(100% + 4px);
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+.dash-ring-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, .1);
+  stroke-width: 5;
+}
+.dash-ring-arc {
+  fill: none;
+  stroke: #ffc24a;
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+.touch-dash.is-cooling .dash-ring-arc {
+  stroke: #c49232;
+}
+.dash-inner {
+  display: grid;
+  place-items: center;
+  gap: 2px;
+  pointer-events: none;
+}
+.dash-chevron {
+  width: 30%;
+  min-width: 24px;
+  height: auto;
+  color: #ffd573;
+}
+.touch-dash.is-cooling .dash-chevron {
+  color: #8f98a2;
+}
+.dash-label {
+  font-size: .68rem;
+  font-weight: 850;
+  letter-spacing: .12em;
+  line-height: 1;
+}

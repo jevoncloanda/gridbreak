@@ -91,6 +91,52 @@ const BODIES: Record<WeaponId, string> = {
     ${shine(24, 17.5, 22)}`,
 };
 
+const TIER_HEX: Record<Tier, string> = {
+  1: '#c9d4e3',
+  2: '#4ea6ff',
+  3: '#b77bff',
+  4: '#ffc23d',
+};
+
+/** Attachment anchor coordinates in the 96x48 viewBox for each weapon archetype. */
+const ANCHORS: Record<WeaponId, { railX: number; railY: number; railW: number; magX: number; magY: number; muzzleX: number; muzzleY: number }> = {
+  pulse:   { railX: 30, railY: 12.5, railW: 30, magX: 33, magY: 39, muzzleX: 72, muzzleY: 18.5 },
+  scatter: { railX: 25, railY: 14.5, railW: 19, magX: 58, magY: 28, muzzleX: 92, muzzleY: 19 },
+  arc:     { railX: 24, railY: 11,   railW: 34, magX: 46, magY: 36, muzzleX: 85, muzzleY: 20 },
+  rail:    { railX: 40, railY: 16.5, railW: 20, magX: 45, magY: 25, muzzleX: 92, muzzleY: 21 },
+  cryo:    { railX: 56, railY: 10.5, railW: 22, magX: 44, magY: 33, muzzleX: 91, muzzleY: 20.5 },
+  coil:    { railX: 26, railY: 14.5, railW: 22, magX: 40, magY: 37, muzzleX: 92, muzzleY: 21 },
+};
+
+/** Visible hardware upgrades per tier (T2 rail+mag, T3 optic+suppressor, T4 drum+fluted shroud+gold trim). */
+function tierAttachments(kind: WeaponId, tier: Tier): string {
+  if (tier === 1) return '';
+  const a = ANCHORS[kind];
+  const col = TIER_HEX[tier];
+  let out = '';
+  // Tier 2+: anodized top rail / trim + extended mag or foregrip accent.
+  out += `<rect x="${a.railX}" y="${a.railY}" width="${a.railW}" height="2.2" rx="1" fill="${col}" opacity=".9"/>`;
+  out += `<rect x="${a.magX - 3}" y="${a.magY - 2}" width="6" height="5" rx="1" fill="${POLY}" stroke="${col}" stroke-width="1"/>`;
+  // Tier 3+: suppressor/compensator extension + compact optic box with violet/gold accent.
+  if (tier >= 3) {
+    const mx = Math.min(84, a.muzzleX - 2);
+    out += `<rect x="${mx}" y="${a.muzzleY - 2.6}" width="11" height="5.2" rx="1.6" fill="${POLY}" stroke="${LINE}" stroke-width="1"/>`;
+    out += `<line x1="${mx + 3}" y1="${a.muzzleY - 2}" x2="${mx + 3}" y2="${a.muzzleY + 2}" stroke="${col}" stroke-width="1.2"/>`;
+    out += `<line x1="${mx + 7}" y1="${a.muzzleY - 2}" x2="${mx + 7}" y2="${a.muzzleY + 2}" stroke="${col}" stroke-width="1.2"/>`;
+    out += `<rect x="${a.railX + 6}" y="${a.railY - 5.5}" width="12" height="5" rx="1.5" fill="${POLY}" stroke="${col}" stroke-width="1"/>`;
+    out += `<circle cx="${a.railX + 15.5}" cy="${a.railY - 3}" r="1.2" fill="${col}"/>`;
+  }
+  // Tier 4: heavy drum mag + fluted rail shroud + gold/brass receiver trim + muzzle accent.
+  if (tier >= 4) {
+    out += `<circle cx="${a.magX}" cy="${a.magY}" r="5.2" fill="${STEEL}" stroke="${col}" stroke-width="1.3"/>`;
+    out += `<circle cx="${a.magX}" cy="${a.magY}" r="2" fill="${col}" opacity=".85"/>`;
+    out += `<rect x="${a.railX}" y="${a.railY + 2.5}" width="${a.railW}" height="2" rx=".8" fill="${col}" opacity=".95"/>`;
+    const tipX = Math.min(94, a.muzzleX + 8);
+    out += `<circle cx="${tipX}" cy="${a.muzzleY}" r="1.8" fill="${col}"/>`;
+  }
+  return out;
+}
+
 /** Tier pips plus, from Tier 2, a tier-coloured underline trim. */
 function tierLayer(tier: Tier): string {
   let pips = '';
@@ -100,7 +146,7 @@ function tierLayer(tier: Tier): string {
 }
 
 export function gunArt(kind: WeaponId, tier: Tier = 1): string {
-  return `<svg class="gun-svg" viewBox="0 0 96 48" aria-hidden="true" focusable="false">${BODIES[kind]}${tierLayer(tier)}</svg>`;
+  return `<svg class="gun-svg" viewBox="0 0 96 48" aria-hidden="true" focusable="false">${BODIES[kind]}${tierAttachments(kind, tier)}${tierLayer(tier)}</svg>`;
 }
 
 /** One-line description shown under each weapon's name. */

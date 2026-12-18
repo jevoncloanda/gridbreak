@@ -1,6 +1,6 @@
 import './style.css';
 import './ui/touch.css';
-import { continueEndless, createGame, FIXED_DT, step } from './engine/sim';
+import { continueEndless, createGame, enemyMaxHp, FIXED_DT, step } from './engine/sim';
 import { WEAPON_LIMIT } from './engine/shop';
 import { Synth } from './audio/synth';
 import { Effects } from './render/effects';
@@ -9,6 +9,7 @@ import { loadAssets } from './render/assets';
 import { loadSave, recordRun, writeSave, type RunTally } from './storage/save';
 import { Hud } from './ui/hud';
 import { showMenu } from './ui/menus';
+import { requestLandscapeLock, RotateGuard } from './ui/rotate';
 import { showShop } from './ui/shop-ui';
 import { TouchControls } from './ui/touch';
 
@@ -16,10 +17,13 @@ const modal = document.querySelector<HTMLElement>('#modal')!;
 const hudRoot = document.querySelector<HTMLElement>('#hud')!;
 const canvasElement = document.querySelector<HTMLCanvasElement>('#arena')!;
 const canvas = new ArenaCanvas(canvasElement);
-const requestedDuration = Number(new URLSearchParams(location.search).get('testWaveDuration'));
+const params = new URLSearchParams(location.search);
+const requestedDuration = Number(params.get('testWaveDuration'));
 const override = Number.isFinite(requestedDuration) && requestedDuration > 0 ? requestedDuration : undefined;
-/** Test-only: with ?testWaveDuration, ?testFullLoadout=1 starts runs at the 6-weapon cap. */
-const fullLoadout = override !== undefined && new URLSearchParams(location.search).get('testFullLoadout') === '1';
+/** Test-only hooks (gated on ?testWaveDuration): full loadout, boss bar, and pending level-up. */
+const fullLoadout = override !== undefined && params.get('testFullLoadout') === '1';
+const testBoss = override !== undefined && params.get('testBoss') === '1';
+const testLevelUp = override !== undefined && params.get('testLevelUp') === '1';
 const save = loadSave();
 const synth = new Synth();
 const effects = new Effects();
@@ -43,6 +47,9 @@ let last = performance.now();
 const keys = new Set<string>();
 const touch = new TouchControls(document.querySelector<HTMLElement>('#touch')!, () => { dash = true; });
 const hud = new Hud(hudRoot, { pause: togglePause, mute });
+const rotateGuard = new RotateGuard(blocked => {
+  if (blocked && !title && !paused && state.phase === 'wave') togglePause();
+});
 // Transitions restart the clock so the first wave frame doesn't fast-forward through
 // ticks to make up for the time spent building or tearing down a menu.
 function clearInput() { keys.clear(); touch.reset(); dash = false; accumulator = 0; last = performance.now(); }
@@ -53,14 +60,25 @@ function freshSeed(): number {
   else cell[0] = Math.random() * 0x100000000;
   return cell[0];
 }
-function running() { return !title && !paused && state.phase === 'wave'; }
+function running() { return !title && !paused && !rotateGuard.blocked && state.phase === 'wave'; }
 function restart() {
+  requestLandscapeLock();
   // Bank an abandoned run's kills before replacing it.
   if (!title) { recordRun(save, state, tally, false); writeSave(save); }
   state = createGame(freshSeed(), override, { weapon: save.weapon, difficulty: save.difficulty });
   if (fullLoadout) {
     const extras = (['pulse', 'scatter', 'arc', 'rail', 'cryo', 'coil'] as const).filter(kind => kind !== save.weapon);
     for (const kind of extras.slice(0, WEAPON_LIMIT - 1)) state.player.weapons.push({ kind, tier: 1, cooldown: 0 });
+  }
+  if (testBoss) {
+    state.enemies.push({
+      id: state.nextId++, kind: 'apex', x: state.player.x + 260, y: state.player.y, radius: 36,
+      hp: enemyMaxHp(state, 'apex'), damage: 22, speed: 60, spawnTime: 0, slow: 0,
+      impulse: { x: 0, y: 0 }, actionTime: 1.5, chargeTell: 0, chargeTime: 0, chargeHeading: { x: -1, y: 0 },
+    });
+  }
+  if (testLevelUp) {
+    state.shop.pendingLevels = 1;
   }
   state.events = [];
   tally = { kills: 0, won: false };
@@ -85,6 +103,7 @@ function refresh() {
   hudRoot.hidden = title || (!active && !paused);
   modal.hidden = active;
   hud.update(state, save.muted);
+  touch.update(state);
   const token = ++modalToken;
   if (active) {
     // The modal is already display:none; tear its DOM down after the wave's first frames
@@ -151,11 +170,13 @@ function frame(now: number) {
       }
     }
     hud.update(state, save.muted);
+    touch.update(state);
   }
   if (!paused) effects.update(elapsed);
   canvas.draw(state, paused ? 0 : elapsed, {
     offset: save.shake ? effects.offset : undefined, flash: effects.flash,
     recoil: effects.recoil, recoilWeapon: effects.recoilWeapon,
+    slotRecoil: effects.slotRecoil, slotAngle: effects.slotAngle, slotHasAim: effects.slotHasAim,
   }, ctx => effects.draw(ctx), (ctx, view) => effects.drawDecals(ctx, view));
   hud.updateMap(state);
   if (frameWork) {
