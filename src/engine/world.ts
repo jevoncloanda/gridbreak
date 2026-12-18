@@ -1,5 +1,6 @@
+import { MAX_WEAPON_LIMIT, relicBonus } from './data/relics';
 import type { Rect, TemplateKind } from './data/structures';
-import type { Body, Enemy, GameState, PickupKind, Vec } from './types';
+import type { Body, Enemy, GameState, PickupKind, RelicId, Tier, Vec } from './types';
 import { CELL, hash4, worldFor, type Cell, type Structure, type World } from './worldgen';
 
 /*
@@ -388,8 +389,26 @@ export function spawnWaveFeatures(state: GameState): void {
     return ax * ax + ay * ay - (bx * bx + by * by);
   });
 
+function biasedRelic(kind: TemplateKind, canSling: boolean, roll: number): RelicId {
+  if (canSling && roll < 0.22) return 'sling';
+  if (kind === 'clinic') return roll < 0.58 ? 'auto_injector' : 'kevlar_rig';
+  if (kind === 'precinct') return roll < 0.62 ? 'reflex_chip' : 'kevlar_rig';
+  if (kind === 'warehouse') return roll < 0.62 ? 'ap_ammo' : 'salvage_scanner';
+  return roll < 0.6 ? 'salvage_scanner' : 'reflex_chip';
+}
+
+function relicTierForWave(wave: number, rareBonus: number, roll: number): Tier {
+  const r = Math.max(0, roll - rareBonus);
+  if (wave >= 18 && r < 0.14) return 4;
+  if (wave >= 10 && r < 0.3) return 3;
+  if (wave >= 5 && r < 0.52) return 2;
+  return 1;
+}
+
   // 1. Interior pickups inside reachable rooms (1-2 per landmark, capped at MAX_WAVE_PICKUPS).
   const inset = 54;
+  const rareBonus = relicBonus(state.player.relics, 'salvage_scanner')?.rareBonus ?? 0;
+  let relicPlaced = false;
   for (let si = 0; si < structures.length && state.pickups.length < MAX_WAVE_PICKUPS; si++) {
     const s = structures[si];
     let placedInBuilding = 0;
@@ -407,7 +426,17 @@ export function spawnWaveFeatures(state: GameState): void {
         if (blocked(world, x, y, 24, true) || !navWalkable(world, x, y)) continue;
         if (state.pickups.some(p => (p.x - x) ** 2 + (p.y - y) ** 2 < 100 ** 2)) continue;
         const kindRoll = hash4(state.worldSeed, state.wave, si * 53 + ri * 13 + attempt, 703);
-        state.pickups.push({ id: state.wave * 100 + state.pickups.length + 1, kind: biasedPickup(s.kind, kindRoll), x, y, radius: 13 });
+        const relicRoll = hash4(state.worldSeed, state.wave, si * 71 + ri * 19 + attempt, 704);
+        const wantsRelic = !relicPlaced && state.wave >= 2 && relicRoll < 0.55 + rareBonus;
+        if (wantsRelic) {
+          const canSling = (state.player.maxWeaponSlots || 6) < MAX_WEAPON_LIMIT;
+          const relic = biasedRelic(s.kind, canSling, kindRoll);
+          const tier = relic === 'sling' ? 1 : relicTierForWave(state.wave, rareBonus, hash4(state.worldSeed, state.wave, si * 37 + ri, 705));
+          state.pickups.push({ id: state.wave * 100 + state.pickups.length + 1, kind: 'relic', relic, tier, x, y, radius: 14 });
+          relicPlaced = true;
+        } else {
+          state.pickups.push({ id: state.wave * 100 + state.pickups.length + 1, kind: biasedPickup(s.kind, kindRoll), x, y, radius: 13 });
+        }
         placedInBuilding++;
         break;
       }

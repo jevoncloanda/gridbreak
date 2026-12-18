@@ -1,10 +1,11 @@
 import { ITEMS } from '../engine/data/items';
+import { RELIC_TIER_COLOR, RELICS } from '../engine/data/relics';
 import { WEAPONS } from '../engine/data/weapons';
 import {
   buyOffer, canBuyOffer, canRepair, chooseUpgrade, leaveShop, overchargeCost, overchargeWeapon, REPAIR_FRACTION, repairCost,
   repairHull, rerollCost, rerollShop, rerollUpgrades, sellRefund, sellWeapon, toggleLock, WEAPON_LIMIT,
 } from '../engine/shop';
-import type { GameState, ItemId, Stats, Tier, Weapon, WeaponId } from '../engine/types';
+import type { GameState, ItemId, RelicId, Stats, Tier, Weapon, WeaponId } from '../engine/types';
 import { SCRAP_ICON } from '../render/assets';
 import { WEAPON_COLOR } from '../render/sprites';
 import { gunArt, WEAPON_BLURB } from './gun-art';
@@ -272,10 +273,23 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
     repair.classList.add('repair');
     repair.setAttribute('aria-label', full ? 'Field medic: health is full' : `Heal ${Math.ceil(heal)} Health for ${repairPrice} Salvage`);
 
-    const weaponsHeading = el('h2', 'loadout-heading', `Weapons (${player.weapons.length}/${WEAPON_LIMIT})`);
-    toolbar.append(lock, reroll, repair, weaponsHeading);
+    const slotLimit = player.maxWeaponSlots || WEAPON_LIMIT;
+    const weaponsHeading = el('h2', 'loadout-heading', `Weapons (${player.weapons.length}/${slotLimit})`);
+    const ownedRelics = Object.entries(player.relics) as [RelicId, Tier][];
+    if (ownedRelics.length) {
+      const strip = el('div', 'relic-badges');
+      for (const [id, tier] of ownedRelics) {
+        const chip = el('span', 'relic-chip', id === 'sling' ? `SLING ${slotLimit}/8` : `${RELICS[id].short} T${tier}`);
+        chip.style.setProperty('--relic-tier', RELIC_TIER_COLOR[tier]);
+        chip.title = `${RELICS[id].name} (Tier ${tier}): ${RELICS[id].summary}`;
+        strip.append(chip);
+      }
+      toolbar.append(lock, reroll, repair, strip, weaponsHeading);
+    } else {
+      toolbar.append(lock, reroll, repair, weaponsHeading);
+    }
 
-    const inventory = el('div', 'loadout-list');
+    const inventory = el('div', `loadout-list${player.weapons.length > 6 ? ' is-expanded' : ''}`);
     const lastWeapon = player.weapons.length <= 1;
     player.weapons.forEach(({ kind, tier }, index) => {
       const weaponName = WEAPONS[kind][tier].name;

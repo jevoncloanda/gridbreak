@@ -1,3 +1,4 @@
+import { relicBonus } from './data/relics';
 import { WEAPONS } from './data/weapons';
 import { blocked, lineBlocked, worldOf } from './world';
 import { SpatialHash } from './spatial';
@@ -14,9 +15,15 @@ export function damagePlayer(state: GameState, damage: number, invulnerable = fa
   if (invulnerable || damage <= 0 || p.hp <= 0) return 0;
   const dodge = Math.max(0, Math.min(DODGE_CAP, p.stats.dodge));
   if (dodge > 0 && state.rng.next() < dodge) return 0;
-  const loss = Math.min(p.hp, damage * 100 / (100 + Math.max(0, p.stats.armor)));
+  let incoming = damage * 100 / (100 + Math.max(0, p.stats.armor));
+  if (p.shield > 0) {
+    const absorbed = Math.min(p.shield, incoming);
+    p.shield -= absorbed;
+    incoming -= absorbed;
+  }
+  const loss = Math.min(p.hp, incoming);
   p.hp -= loss;
-  state.events?.push({ type: 'hurt', damage: loss });
+  if (loss > 0) state.events?.push({ type: 'hurt', damage: loss });
   return loss;
 }
 
@@ -26,8 +33,11 @@ interface CombatProjectile extends Projectile { knockback?: number; crit?: boole
 function active(e: Enemy): boolean { return e.hp > 0 && e.spawnTime <= 0; }
 
 function hit(state: GameState, e: Enemy, damage: number, crit: boolean, slow: number, knockback: number, dx: number, dy: number): void {
-  state.events?.push({ type: 'hit', id: e.id, x: e.x, y: e.y, damage, crit });
-  e.hp -= damage;
+  const elite = e.kind === 'apex' || e.kind === 'brute' || e.kind === 'charger' || e.kind === 'splitter';
+  const apBonus = elite ? (relicBonus(state.player.relics, 'ap_ammo')?.eliteDamage ?? 0) : 0;
+  const finalDamage = apBonus > 0 ? damage * (1 + apBonus) : damage;
+  state.events?.push({ type: 'hit', id: e.id, x: e.x, y: e.y, damage: finalDamage, crit });
+  e.hp -= finalDamage;
   e.slow = Math.max(slow, e.slow);
   if (knockback) {
     const length = Math.sqrt(dx * dx + dy * dy);
@@ -122,12 +132,13 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
       }
       continue;
     }
+    const apPierce = relicBonus(p.relics, 'ap_ammo')?.pierce ?? 0;
     for (let i = 0; i < def.shots; i++) {
       const angle = fireAngle + (i - (def.shots - 1) / 2) * def.spread;
       const shot: CombatProjectile = {
         x: p.x, y: p.y, radius: 3,
         velocity: { x: Math.cos(angle) * def.speed, y: Math.sin(angle) * def.speed },
-        damage, life: def.range / def.speed, pierce: def.pierce,
+        damage, life: def.range / def.speed, pierce: def.pierce + apPierce,
         slow: def.slow, hostile: false, hit: [], crit: critical, knockback: def.knockback,
       };
       state.projectiles.push(shot);

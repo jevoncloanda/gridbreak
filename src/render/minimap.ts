@@ -42,6 +42,19 @@ export class Minimap {
     const view = { x0: p.x - pw / 2 / scale, y0: p.y - ph / 2 / scale, x1: p.x + pw / 2 / scale, y1: p.y + ph / 2 / scale };
     this.drawGeometry(ctx, world, view, scale);
     for (const item of state.pickups) {
+      if (item.kind === 'relic') {
+        const tier = item.tier ?? 1;
+        ctx.fillStyle = tier === 4 ? '#facc15' : tier === 3 ? '#c084fc' : tier === 2 ? '#38bdf8' : '#cbd5e1';
+        const r = 4.4 * dpr / scale;
+        ctx.beginPath();
+        ctx.moveTo(item.x, item.y - r);
+        ctx.lineTo(item.x + r, item.y);
+        ctx.lineTo(item.x, item.y + r);
+        ctx.lineTo(item.x - r, item.y);
+        ctx.closePath();
+        ctx.fill();
+        continue;
+      }
       ctx.fillStyle = item.kind === 'medkit' ? '#4ade80' : item.kind === 'overclock' ? '#38bdf8' : '#fbbf24';
       const r = 3.2 * dpr / scale;
       ctx.beginPath();

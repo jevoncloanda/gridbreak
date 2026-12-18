@@ -1,7 +1,8 @@
 /// <reference lib="dom" />
 
 import { CHARGE_TELEGRAPH, SPAWN_TELEGRAPH } from '../engine/data/enemies';
-import type { Barrel, Enemy, EnemyId, Gem, Pickup, Player, Projectile, Tier, Weapon, WeaponId } from '../engine/types';
+import { RELIC_TIER_COLOR } from '../engine/data/relics';
+import type { Barrel, Enemy, EnemyId, Gem, Hazard, Pickup, Player, Projectile, Tier, Weapon, WeaponId } from '../engine/types';
 import type { Sprite } from './assets';
 
 type Context = CanvasRenderingContext2D;
@@ -107,17 +108,18 @@ export function drawWarning(ctx: Context, enemy: Enemy, time: number): void {
     ctx.strokeStyle = '#ff5f7e';
     ctx.stroke();
   } else {
-    const progress = 1 - Math.min(1, chargeTell / CHARGE_TELEGRAPH);
-    const length = enemy.speed * 4.6 * 0.32;
+    const isBossCharge = enemy.kind === 'apex';
+    const progress = 1 - Math.min(1, chargeTell / (isBossCharge ? 0.75 : CHARGE_TELEGRAPH));
+    const length = enemy.speed * (isBossCharge ? 4.2 * 0.42 : 4.6 * 0.32);
     ctx.translate(x, y);
     ctx.rotate(Math.atan2(chargeHeading.y, chargeHeading.x));
-    ctx.fillStyle = `rgba(255, 214, 64, ${0.16 + progress * 0.26})`;
+    ctx.fillStyle = isBossCharge ? `rgba(255, 62, 82, ${0.22 + progress * 0.3})` : `rgba(255, 214, 64, ${0.16 + progress * 0.26})`;
     ctx.fillRect(0, -radius, length * progress, radius * 2);
     ctx.lineWidth = 5;
-    ctx.strokeStyle = 'rgba(6, 8, 14, 0.7)';
+    ctx.strokeStyle = 'rgba(6, 8, 14, 0.75)';
     ctx.strokeRect(0, -radius, length, radius * 2);
-    ctx.strokeStyle = '#ffe170';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = isBossCharge ? '#ff5268' : '#ffe170';
+    ctx.lineWidth = isBossCharge ? 3 : 2;
     ctx.setLineDash([8, 5]);
     ctx.strokeRect(0, -radius, length, radius * 2);
     ctx.setLineDash([]);
@@ -136,19 +138,34 @@ export function drawEnemyBase(ctx: Context, enemy: Enemy, time: number): void {
   ctx.translate(enemy.x, enemy.y);
   if (enemy.kind === 'apex') {
     const pulse = 0.5 + 0.5 * Math.sin(time * 5);
+    const arch = enemy.bossArchetype ?? 'juggernaut';
+    const ringCol = arch === 'breacher' ? '#ff4d5a'
+      : arch === 'mortar_chief' ? '#ff9f38'
+      : arch === 'packmaster' ? '#c084fc'
+      : arch === 'twin_enforcers' ? (enemy.bossRole === 'flanker' ? '#38bdf8' : '#fbbf24')
+      : color;
     ring(ctx, 0, 0, enemy.radius * (1.15 + 0.08 * pulse));
     ctx.fillStyle = `rgba(255, 60, 90, ${0.12 + 0.1 * pulse})`;
     ctx.fill();
-    polygon(ctx, 8, enemy.radius + 9, time * 0.7);
+    polygon(ctx, arch === 'packmaster' ? 6 : 8, enemy.radius + 9, time * 0.7);
     ctx.lineWidth = 3;
-    ctx.strokeStyle = color;
+    ctx.strokeStyle = ringCol;
     ctx.setLineDash([10, 6]);
     ctx.stroke();
     ctx.setLineDash([]);
+    if (arch === 'breacher') {
+      // Broad armored shield arc around front hemisphere.
+      const heading = Math.atan2(enemy.chargeHeading.y || 0, enemy.chargeHeading.x || 1);
+      ctx.beginPath();
+      ctx.arc(0, 0, enemy.radius + 5, heading - 1.05, heading + 1.05);
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#d4dde8';
+      ctx.stroke();
+    }
   } else {
     ring(ctx, 0, 0, enemy.radius + 2);
     ctx.lineWidth = 2;
-    ctx.strokeStyle = color;
+    ctx.strokeStyle = enemy.rallyTime && enemy.rallyTime > 0 ? '#facc15' : color;
     ctx.globalAlpha = 0.75;
     ctx.stroke();
   }
@@ -262,14 +279,16 @@ const TIER_ACCENT: Record<Tier, string> = {
   4: '#ffc23d',
 };
 
-/** Symmetric tactical mount positions (local x, y relative to player heading/aim) for slots 0..5. */
+/** Symmetric tactical mount positions (local x, y relative to player heading/aim) for slots 0..7. */
 const WEAPON_MOUNTS: readonly (readonly [number, number])[] = [
-  [8.5, 4.0],    // Slot 0: primary front aim mount
-  [3.0, -15.5],  // Slot 1: left flank tactical rig
-  [3.0, 15.5],   // Slot 2: right flank tactical rig
-  [-9.5, -15.0], // Slot 3: rear-left shoulder mount
-  [-9.5, 15.0],  // Slot 4: rear-right shoulder mount
-  [-15.5, 0.0],  // Slot 5: dorsal rear mount
+  [8.5, 4.0],     // Slot 0: primary front aim mount
+  [3.0, -15.5],   // Slot 1: left flank tactical rig
+  [3.0, 15.5],    // Slot 2: right flank tactical rig
+  [-9.5, -15.0],  // Slot 3: rear-left shoulder mount
+  [-9.5, 15.0],   // Slot 4: rear-right shoulder mount
+  [-16.5, 0.0],   // Slot 5: dorsal rear mount
+  [-14.5, -10.5], // Slot 6: sling left-rear auxiliary mount
+  [-14.5, 10.5],  // Slot 7: sling right-rear auxiliary mount
 ];
 
 /**
@@ -644,6 +663,43 @@ export function drawProjectile(ctx: Context, shot: Projectile): void {
 export function drawPickup(ctx: Context, item: Pickup, time: number): void {
   const pulse = 0.5 + 0.5 * Math.sin(time * 5.2 + item.id);
   const lift = Math.sin(time * 3.6 + item.id) * 1.4;
+  if (item.kind === 'relic') {
+    const tierCol = RELIC_TIER_COLOR[item.tier ?? 1];
+    ctx.save();
+    ctx.translate(item.x, item.y);
+    // Pulsing hexagonal/diamond tier floor ring (no shadowBlur).
+    polygon(ctx, 6, item.radius + 5 + pulse * 4, time * 0.8);
+    ctx.fillStyle = 'rgba(15, 22, 34, 0.38)';
+    ctx.fill();
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = tierCol;
+    ctx.globalAlpha = 0.65 + pulse * 0.35;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    // Live contact shadow
+    ctx.beginPath();
+    ctx.ellipse(1.5, 4, 11, 5.5, 0, 0, TAU);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+    ctx.fill();
+    // Diamond relic badge
+    ctx.translate(0, lift - 1);
+    polygon(ctx, 4, 11, Math.PI / 4);
+    ctx.fillStyle = '#18202b';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = tierCol;
+    ctx.stroke();
+    ctx.fillStyle = tierCol;
+    if (item.relic === 'sling') {
+      ctx.fillRect(-5, -1.6, 10, 3.2);
+      ctx.fillRect(-1.6, -5, 3.2, 10);
+    } else {
+      polygon(ctx, 4, 4.5, 0);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
   const ringColor = item.kind === 'medkit' ? '#4ade80'
     : item.kind === 'overclock' ? '#38bdf8'
     : item.kind === 'supply_crate' ? '#fbbf24'
@@ -711,6 +767,44 @@ export function drawPickup(ctx: Context, item: Pickup, time: number): void {
       ring(ctx, 0, 0, 3.2);
       ctx.fill();
       break;
+  }
+  ctx.restore();
+}
+
+/** Draws Mortar Chief delayed red impact rings and Packmaster rally aura pulses. */
+export function drawHazard(ctx: Context, hazard: Hazard, time: number): void {
+  const progress = 1 - Math.max(0, Math.min(1, hazard.timer / Math.max(0.01, hazard.maxTimer)));
+  ctx.save();
+  ctx.translate(hazard.x, hazard.y);
+  if (hazard.kind === 'mortar') {
+    const r = hazard.radius;
+    ring(ctx, 0, 0, r);
+    ctx.fillStyle = `rgba(255, 58, 74, ${0.14 + progress * 0.24})`;
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = 'rgba(10, 12, 16, 0.72)';
+    ctx.stroke();
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = '#ff5268';
+    ctx.stroke();
+    // Expanding inner countdown ring
+    ring(ctx, 0, 0, Math.max(4, r * progress));
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = Math.sin(time * 30) > 0 ? '#ffd0d6' : '#ff6b7d';
+    ctx.stroke();
+    // Center crosshair
+    ctx.beginPath();
+    ctx.moveTo(-7, 0); ctx.lineTo(7, 0);
+    ctx.moveTo(0, -7); ctx.lineTo(0, 7);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#ff5268';
+    ctx.stroke();
+  } else {
+    // Packmaster rally aura pulse
+    ring(ctx, 0, 0, hazard.radius * (0.25 + progress * 0.75));
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = `rgba(192, 132, 252, ${(1 - progress) * 0.85})`;
+    ctx.stroke();
   }
   ctx.restore();
 }

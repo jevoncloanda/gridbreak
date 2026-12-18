@@ -1,4 +1,5 @@
 import { ITEMS } from './data/items';
+import { relicBonus } from './data/relics';
 import { WEAPONS } from './data/weapons';
 import type { GameState, ItemId, Offer, Stats, Tier, Weapon, WeaponId } from './types';
 import { spawnWaveFeatures } from './world';
@@ -62,9 +63,9 @@ function applyItem(state: GameState, item: ItemId): void {
   if (changes.maxHp) player.hp = Math.max(1, Math.min(player.stats.maxHp, player.hp + Math.max(0, changes.maxHp)));
 }
 
-function addWeapon(weapons: Weapon[], kind: WeaponId, tier: Tier): boolean {
+function addWeapon(weapons: Weapon[], kind: WeaponId, tier: Tier, limit: number): boolean {
   const index = tier < 4 ? weapons.findIndex(w => w.kind === kind && w.tier === tier) : -1;
-  if (index < 0 && weapons.length >= WEAPON_LIMIT) return false;
+  if (index < 0 && weapons.length >= limit) return false;
   if (index < 0 || tier === 4) {
     weapons.push({ kind, tier, cooldown: 0 });
     return true;
@@ -123,15 +124,17 @@ export function canBuyOffer(state: GameState, index: number): boolean {
   if (state.phase !== 'shop' || !Number.isInteger(index)) return false;
   const offer = state.shop.slots[index];
   if (!offer || state.player.scrap < offer.price) return false;
-  if (offer.kind === 'item' || state.player.weapons.length < WEAPON_LIMIT) return true;
+  const limit = state.player.maxWeaponSlots || WEAPON_LIMIT;
+  if (offer.kind === 'item' || state.player.weapons.length < limit) return true;
   return offer.tier < 4 && state.player.weapons.some(w => w.kind === offer.weapon && w.tier === offer.tier);
 }
 
 export function buyOffer(state: GameState, index: number): boolean {
   if (!canBuyOffer(state, index)) return false;
   const offer = state.shop.slots[index]!;
+  const limit = state.player.maxWeaponSlots || WEAPON_LIMIT;
   if (offer.kind === 'item') applyItem(state, offer.item);
-  else if (!addWeapon(state.player.weapons, offer.weapon, offer.tier)) return false;
+  else if (!addWeapon(state.player.weapons, offer.weapon, offer.tier, limit)) return false;
   state.player.scrap -= offer.price;
   state.shop.slots[index] = null;
   return true;
@@ -162,6 +165,10 @@ export function leaveShop(state: GameState): boolean {
   state.wave++;
   state.time = 0;
   state.spawnClock = 0;
+  state.bossDefeated = false;
+  state.bossSpawned = false;
+  state.hazards.length = 0;
+  state.player.shield = relicBonus(state.player.relics, 'kevlar_rig')?.shield ?? 0;
   state.phase = 'wave';
   spawnWaveFeatures(state);
   return true;
