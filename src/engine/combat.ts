@@ -1,6 +1,7 @@
 import { WEAPONS } from './data/weapons';
-import { blocked, lineBlocked } from './world';
+import { blocked, lineBlocked, worldOf } from './world';
 import { SpatialHash } from './spatial';
+import type { World } from './worldgen';
 import type { Body, Enemy, GameState, Projectile } from './types';
 
 export const DODGE_CAP = 0.6;
@@ -39,7 +40,7 @@ function hit(state: GameState, e: Enemy, damage: number, crit: boolean, slow: nu
  * Nearest active enemy in range with a clear line through walls (low cover doesn't
  * block player fire), so auto-aim never empties a magazine into brick.
  */
-function nearest(grid: SpatialHash<Enemy>, from: Body, range: number, visited?: Enemy[]): Enemy | undefined {
+function nearest(world: World, grid: SpatialHash<Enemy>, from: Body, range: number, visited?: Enemy[]): Enemy | undefined {
   const candidates = grid.query(from.x, from.y, range);
   const limit = range * range;
   // Up to four nearest-first attempts; blocked candidates are skipped.
@@ -52,7 +53,7 @@ function nearest(grid: SpatialHash<Enemy>, from: Body, range: number, visited?: 
       if (d < bestD || (d === bestD && (!best || e.id < best.id))) { bestD = d; best = e; }
     }
     if (!best) return undefined;
-    if (!lineBlocked(from.x, from.y, best.x, best.y)) return best;
+    if (!lineBlocked(world, from.x, from.y, best.x, best.y)) return best;
     (skipped ??= []).push(best);
   }
   return undefined;
@@ -77,6 +78,7 @@ const grid = new SpatialHash<Enemy>();
 export function tickCombat(state: GameState, dt: number, invulnerable: boolean): void {
   if (state.phase !== 'wave' || !Number.isFinite(dt) || dt <= 0) return;
   const p = state.player;
+  const world = worldOf(state);
   let indexed = false;
   let hasTargets = false;
   function indexTargets(): boolean {
@@ -94,7 +96,7 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
     w.cooldown = Math.max(0, w.cooldown - dt);
     if (w.cooldown > 1e-12 || p.hp <= 0 || !indexTargets()) continue;
     const def = WEAPONS[w.kind][w.tier];
-    const target = nearest(grid, p, def.range);
+    const target = nearest(world, grid, p, def.range);
     if (!target) continue;
     w.cooldown = def.cooldown / Math.max(0.01, p.stats.haste);
     const crit = Math.max(0, Math.min(1, p.stats.crit));
@@ -110,7 +112,7 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
         hit(state, next, damage, critical, def.slow, def.knockback, next.x - from.x, next.y - from.y);
         visited.push(next);
         from = next;
-        if (i < def.chains) next = nearest(grid, from, def.range, visited);
+        if (i < def.chains) next = nearest(world, grid, from, def.range, visited);
       }
       continue;
     }
@@ -165,7 +167,7 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
     shot.y += dy;
     shot.life -= travel;
     // Walls and the fence stop every shot; low cover stops enemy fire only.
-    if (blocked(shot.x, shot.y, shot.radius * 0.5, shot.hostile)) {
+    if (blocked(world, shot.x, shot.y, shot.radius * 0.5, shot.hostile)) {
       state.events?.push({ type: 'impact', x: shot.x - dx * 0.5, y: shot.y - dy * 0.5, hostile: shot.hostile });
       continue;
     }

@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
 import { mulberry32 } from '../rng';
-import { WORLD } from '../data/world';
+import { worldFor } from '../worldgen';
 import { createGame, FIXED_DT, step } from '../sim';
-import { fenceDistance } from '../world';
+
 import { SpatialHash } from '../spatial';
 import type { Enemy } from '../types';
 const still = { move: { x: 0, y: 0 } };
@@ -22,19 +22,19 @@ it('queries exact circle overlaps across cell boundaries', () => {
   expect(grid.query(-6, 0, 2)).toEqual([hit]);
   grid.clear(); expect(grid.query(-6, 0, 2)).toEqual([]);
 });
-it('keeps the player inside the compound fence by body radius', () => {
-  const s = createGame(); s.player.weapons = []; s.spawnClock = 1e9; s.player.x = WORLD.start.x; s.player.y = 80;
-  for (let t = 0; t < 1 / FIXED_DT; t++) step(s, { move: { x: 0.3, y: -1 } });
-  expect(fenceDistance(s.player.x, s.player.y)).toBeGreaterThanOrEqual(s.player.radius - 1e-6);
-  expect(fenceDistance(s.player.x, s.player.y)).toBeLessThan(s.player.radius + 1);
+it('walks freely along the open start street', () => {
+  const s = createGame(); s.player.weapons = []; s.spawnClock = 1e9;
+  const x = s.player.x;
+  for (let t = 0; t < 1 / FIXED_DT; t++) step(s, { move: { x: 1, y: 0 } });
+  expect(s.player.x).toBeCloseTo(x + 240, 0);
 });
 it('separates coincident bodies and applies contact damage', () => {
-  const s = createGame(); s.enemies.push(contact(WORLD.start.x, WORLD.start.y));
+  const s = createGame(); s.enemies.push(contact(worldFor(1).start.x, worldFor(1).start.y));
   step(s, still);
-  expect(s.player.x).toBe(WORLD.start.x + 26); expect(s.player.hp).toBe(99);
+  expect(s.player.x).toBe(worldFor(1).start.x + 26); expect(s.player.hp).toBe(99);
 });
 it('grants dash i-frames and enforces cooldown', () => {
-  const s = createGame(); s.player.weapons.length = 0; s.spawnClock = 3; s.enemies.push(contact(WORLD.start.x + 14, WORLD.start.y));
+  const s = createGame(); s.player.weapons.length = 0; s.spawnClock = 3; s.enemies.push(contact(worldFor(1).start.x + 14, worldFor(1).start.y));
   step(s, { ...still, dash: true }); expect(s.player.hp).toBe(100);
   for (let i = 1; i < 11; i++) step(s, still);
   expect(s.player.dashTime).toBe(0);

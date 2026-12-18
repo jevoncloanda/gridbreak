@@ -161,3 +161,58 @@ Verification: typecheck, 18 Vitest tests, the production build, and both Playwri
   - Player poses: the Glock uses the pistol sprite, the M24 the long-barrel sprite, and every other long gun the rifle sprite.
 - **Verification:** typecheck, 57 Vitest tests in 11 files, the production build, and 4 Playwright tests passed; 12 of 12 passed with `--repeat-each=3`. The worst wave-start frame work was 1.3 to 2.8 ms against the 16 ms budget. The smoke test now also requires at least 42 baked chunks.
 - **dist/:** 39 files, 165,394 bytes (161.5 KiB), with a 90.6 kB JS bundle and a 16.8 kB CSS bundle.
+
+- Phase 10: infinite seeded procedural world with on-demand chunk baking, local navigation and culling, a scrolling radar, shaded item icons, fading tree canopies, and Armory button fixes.
+
+## Phase 10
+
+- **World generation** (`src/engine/worldgen.ts`, templates in `src/engine/data/structures.ts`):
+  - The fixed fenced compound is gone. Space is divided into 2000 x 2000 macro cells, and each cell is generated only from `(cellX, cellY, worldSeed)`.
+  - Roads: each cell has one road junction, offset up to 420 units from its centre. Streets (200 wide, with sidewalks, curbs and lane paint) and dirt paths (110 wide) join it to its east and south neighbours, with occasional diagonals. The result winds and branches rather than forming a grid. Roads are ground paint and never block movement.
+  - Sites: each cell holds zero to two of shack, house, L-house, corner store, workshop, apartment, fenced yard, park and parking lot, plus open clearings.
+  - Placement: each site gets a random offset, a 90 degree rotation and an optional mirror. Sites stay 110 inside their cell, 30 past the road edge, and at least 180 from each other. Up to 24 attempts are made per site.
+  - Trees are scattered on open ground, off roads and away from sites.
+  - The start cell's junction sits at its exact centre, has streets east, west and south, and always gets a building. Nothing is placed within 340 of the start.
+  - Generated cells sit in a recency-ordered cache of 64 per world. Evicted cells regenerate identically.
+- **Run seed:** `createGame(seed)` sets `worldSeed = seed` and starts the player at the world's start junction, so tests stay deterministic. The UI's Play and Restart draw a fresh seed with `crypto.getRandomValues`, so every run gets a new map.
+- **Collision and line of sight** (`src/engine/world.ts`):
+  - Walls and cover are indexed per cell into 200-unit buckets. Because sites are inset, a body only ever touches blockers in its own cell.
+  - Rules are unchanged: walls stop movement and all shots, low cover stops movement and enemy shots, and auto-aim skips targets behind walls.
+  - Fenced-yard fences count as low cover.
+  - `clampBody(state, body)` now resolves against the run's world.
+- **Local navigation:**
+  - The flow field is a 64 x 64 window of 40-unit cells (2560 units square) centred on the player.
+  - It slides and rebuilds at most every 0.3 s, and only when the player changes nav cell. It copies per-cell walkable masks, each computed once per cell.
+  - Enemies outside the window head straight for the player.
+- **Spawning and culling:**
+  - Spawns land on walkable, reachable ground 24 to 120 past the reported view edge, and so does the Juggernaut.
+  - Four times a second, enemies more than the view's half-diagonal plus 700 away, outside the window or without a path are counted as stranded. After 2.5 s stranded they are moved back into the spawn ring, keeping their health.
+  - In the long-travel test, an enemy was within 900 of the player in more than 80% of samples.
+- **Chunk streaming** (`src/render/canvas.ts`, `src/render/lru.ts`):
+  - The 42-chunk upfront bake is gone. 512 x 512 chunks are baked on demand into an LRU cache capped at 32 chunks.
+  - The cap is raised only if a single screen needs more chunks than that just to cover the view.
+  - Visible chunks are always baked. One chunk in the ring around the view is baked ahead per frame, and only while that frame has used under 4 ms.
+  - Evicted canvases are reused for new chunks, and a new run (a new world) clears the cache.
+  - `#arena` exposes `data-chunks` (cached count) and `data-chunk-bakes` (total bakes).
+  - The camera simply follows the player.
+- **Trees:**
+  - Canopies are three layers of 7 to 10 overlapping lobes (dark underside, main foliage, sunlit top-left), built once per tree and drawn live above the characters.
+  - A canopy eases to 0.4 opacity while the player or a live enemy is underneath.
+  - Soft two-step ground shadows and trunk bases are baked into the chunks.
+- **Radar** (`src/render/minimap.ts`, moved from `src/ui/`):
+  - The radar is centred on the player, north-up, covering 1100 units in each direction.
+  - It draws streets and paths, room floors, walls, cover, enemy and Juggernaut blips, and the player's heading arrow.
+  - It redraws every other frame and reuses its road lookup until the player moves 400 units.
+- **Item icons** (`src/ui/icons.ts`):
+  - All 12 items now have shaded, layered 48 x 48 SVGs in the weapon-art palette: Body Armor (plate carrier), Sprint Shoes (boot), Ballistic Plates (stacked plates), Evasion Drills (stopwatch), Red Dot Sight, Hollow Points (three hollow-point rounds), Speed Loader, Field Dressing (medic pouch and bandage), Hair Trigger, Heavy Plates (riot shield), Match Ammo (rifle rounds on a tray) and Light Kit (chest rig).
+  - `itemIcon(item)` uses an entry in `ITEM_IMAGE_OVERRIDES` (for example `./assets/items/plating.png`) when one is listed. The map is empty today, so nothing extra is requested.
+- **Armory CSS:**
+  - Buy buttons never break a word: labels and prices don't wrap, and on narrow cards the price drops to its own line.
+  - Keycaps sit 0.5 rem from their labels, which fixes the cramped "[R]Reroll".
+- **Balance:** the 50-run gate takes 1.8 to 2.8 s, with past Wave 3 50/50, average wave 9.66 and Wave 10 wins 30/50 (Phase 9: 20/50). Late surplus shops are 0/188 on Standard and 2 to 3 per ~100 on Hardcore. Weapon, enemy and economy numbers are unchanged.
+- **Tests:**
+  - `world.test.ts` covers determinism, variety across a 13 x 13 cell sample (at least 8 site kinds, all 4 rotations, both mirrors, scattered offsets), doorways of at least 180 that are actually open, lanes of at least 180 between sites and outdoor cover, the start clearance, the cell cache bound, spawn placement, straggler culling, wall-aware auto-aim, cover versus shots, a brute pathing into a bedroom, and zero trapped bodies across 12 bot runs plus a 5-cell route-following trip.
+  - `lru.test.ts` covers LRU eviction, recycling, resizing, and staying bounded while streaming 200 chunks.
+  - The smoke test now checks that chunks stay between 1 and 32 and that Armory button labels never wrap: at 1280x720, at 390x844, and on phones also at 320x700.
+- **Verification:** typecheck, 64 Vitest tests in 11 files, the production build, and 4 Playwright tests passed; 12 of 12 passed with `--repeat-each=3`. The worst wave-start frame work was 1.9 to 4.6 ms.
+- **dist/:** 39 files, 178,589 bytes (174.4 KiB), with a 103.5 kB JS bundle and a 17.1 kB CSS bundle.

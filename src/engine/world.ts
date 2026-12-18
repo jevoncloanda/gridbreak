@@ -1,62 +1,51 @@
-import { ALL_COVER, ALL_WALLS, WORLD, type Rect } from './data/world';
-import type { Body, GameState, Vec } from './types';
+import type { Rect } from './data/structures';
+import type { Body, Enemy, GameState, Vec } from './types';
+import { CELL, worldFor, type Cell, type World } from './worldgen';
 
 /*
- * World queries: containment in the fence, collision with walls (solid) and low cover,
- * line of sight, a navigation flow field toward the player, and spawn placement.
- * Static geometry is bucketed into a coarse grid once, so per-body queries touch only
- * the few rectangles near them.
+ * World queries over the streamed cells: collision with walls (solid) and low cover,
+ * line of sight, a local navigation flow field that slides with the player, spawn
+ * placement just outside the view, and culling of enemies left far behind.
+ *
+ * Sites sit at least CELL_INSET inside their cell and bodies are at most REACH wide,
+ * so a body only ever touches blockers of the cell it stands in.
  */
 
 interface Blocker { rect: Rect; solid: boolean; stamp: number }
+interface CellIndex { buckets: Blocker[][]; walkable?: Uint8Array }
 
-const BUCKET = 128;
-const COLS = Math.ceil(WORLD.width / BUCKET), ROWS = Math.ceil(WORLD.height / BUCKET);
-/** Largest body radius that can touch a blocker from a neighbouring bucket. */
+const BUCKET = 200;
+const BUCKETS = CELL / BUCKET;
 const REACH = 40;
-const buckets: Blocker[][] = Array.from({ length: COLS * ROWS }, () => []);
-const blockers: Blocker[] = [
-  ...ALL_WALLS.map(rect => ({ rect, solid: true, stamp: 0 })),
-  ...ALL_COVER.flatMap(c => c.rects).map(rect => ({ rect, solid: false, stamp: 0 })),
-];
-for (const b of blockers) {
-  const c0 = Math.max(0, Math.floor((b.rect.x0 - REACH) / BUCKET)), c1 = Math.min(COLS - 1, Math.floor((b.rect.x1 + REACH) / BUCKET));
-  const r0 = Math.max(0, Math.floor((b.rect.y0 - REACH) / BUCKET)), r1 = Math.min(ROWS - 1, Math.floor((b.rect.y1 + REACH) / BUCKET));
-  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) buckets[r * COLS + c].push(b);
-}
-const EMPTY: Blocker[] = [];
-function near(x: number, y: number): Blocker[] {
-  const c = Math.floor(x / BUCKET), r = Math.floor(y / BUCKET);
-  return c < 0 || r < 0 || c >= COLS || r >= ROWS ? EMPTY : buckets[r * COLS + c];
-}
-function nearFence(x: number, y: number): boolean {
-  const c = Math.floor(x / BUCKET), r = Math.floor(y / BUCKET);
-  return c < 0 || r < 0 || c >= COLS || r >= ROWS || fenceBuckets[r * COLS + c] === 1;
+const index = new WeakMap<Cell, CellIndex>();
+
+function indexOf(cell: Cell): CellIndex {
+  let idx = index.get(cell);
+  if (idx) return idx;
+  const buckets: Blocker[][] = Array.from({ length: BUCKETS * BUCKETS }, () => []);
+  const add = (rect: Rect, solid: boolean) => {
+    const b: Blocker = { rect, solid, stamp: 0 };
+    const lx0 = rect.x0 - cell.bounds.x0 - REACH, lx1 = rect.x1 - cell.bounds.x0 + REACH;
+    const ly0 = rect.y0 - cell.bounds.y0 - REACH, ly1 = rect.y1 - cell.bounds.y0 + REACH;
+    for (let r = Math.max(0, Math.floor(ly0 / BUCKET)); r <= Math.min(BUCKETS - 1, Math.floor(ly1 / BUCKET)); r++) {
+      for (let c = Math.max(0, Math.floor(lx0 / BUCKET)); c <= Math.min(BUCKETS - 1, Math.floor(lx1 / BUCKET)); c++) buckets[r * BUCKETS + c].push(b);
+    }
+  };
+  for (const w of cell.walls) add(w, true);
+  for (const c of cell.cover) for (const r of c.rects) add(r, false);
+  idx = { buckets };
+  index.set(cell, idx);
+  return idx;
 }
 
-/** Fence half-planes: inside when nx*x + ny*y - c >= 0. */
-const FENCE = WORLD.boundary.map((a, i, all) => {
-  const b = all[(i + 1) % all.length];
-  let nx = a.y - b.y, ny = b.x - a.x;
-  const length = Math.hypot(nx, ny);
-  nx /= length; ny /= length;
-  const cx = WORLD.start.x, cy = WORLD.start.y;
-  if (nx * (cx - a.x) + ny * (cy - a.y) < 0) { nx = -nx; ny = -ny; }
-  return { nx, ny, c: nx * a.x + ny * a.y };
-});
-
-/** Distance inside the fence (negative outside). */
-export function fenceDistance(x: number, y: number): number {
-  let best = Infinity;
-  for (const e of FENCE) best = Math.min(best, e.nx * x + e.ny * y - e.c);
-  return best;
+function near(world: World, x: number, y: number): Blocker[] {
+  const cell = world.cellAt(x, y);
+  const c = Math.min(BUCKETS - 1, Math.floor((x - cell.bounds.x0) / BUCKET)), r = Math.min(BUCKETS - 1, Math.floor((y - cell.bounds.y0) / BUCKET));
+  return indexOf(cell).buckets[r * BUCKETS + c];
 }
 
-/** Buckets whose area comes within reach of the fence; elsewhere the fence test is skipped. */
-const fenceBuckets = new Uint8Array(COLS * ROWS);
-for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
-  fenceBuckets[r * COLS + c] = fenceDistance((c + 0.5) * BUCKET, (r + 0.5) * BUCKET) < BUCKET * 0.75 + REACH ? 1 : 0;
-}
+/** The World a run is played in. */
+export const worldOf = (state: GameState): World => worldFor(state.worldSeed);
 
 /** Signed distance from a point to a rectangle (negative inside) and the outward normal. */
 export function rectDistance(r: Rect, x: number, y: number, normal?: Vec): number {
@@ -75,36 +64,27 @@ export function rectDistance(r: Rect, x: number, y: number, normal?: Vec): numbe
 
 const scratch: Vec = { x: 0, y: 0 };
 
-/**
- * Keeps a body inside the fence and out of every wall and piece of cover. Returns
- * whether a blocker pushed it, with the last contact normal in `contact`.
- */
-export function resolveWorld(body: Body, contact?: Vec): boolean {
+/** Pushes a body out of walls and cover. Returns whether it moved, with the last normal in `contact`. */
+export function resolveWorld(world: World, body: Body, contact?: Vec): boolean {
   let touched = false;
   for (let pass = 0; pass < 2; pass++) {
-    const list = near(body.x, body.y);
-    if (!list.length && !nearFence(body.x, body.y)) break;
-    for (const b of list) {
+    let moved = false;
+    for (const b of near(world, body.x, body.y)) {
       const depth = body.radius - rectDistance(b.rect, body.x, body.y, scratch);
       if (depth <= 0) continue;
       body.x += scratch.x * depth;
       body.y += scratch.y * depth;
       if (contact) { contact.x = scratch.x; contact.y = scratch.y; }
-      touched = true;
+      touched = moved = true;
     }
-    if (nearFence(body.x, body.y)) for (const e of FENCE) {
-      const depth = body.radius - (e.nx * body.x + e.ny * body.y - e.c);
-      if (depth > 0) { body.x += e.nx * depth; body.y += e.ny * depth; }
-    }
-    if (!touched) break;
+    if (!moved) break;
   }
   return touched;
 }
 
-/** Whether a circle overlaps a wall (or, with `cover`, low cover too), or crosses the fence. */
-export function blocked(x: number, y: number, radius: number, cover: boolean): boolean {
-  if (nearFence(x, y) && fenceDistance(x, y) < radius) return true;
-  for (const b of near(x, y)) if ((b.solid || cover) && rectDistance(b.rect, x, y) < radius) return true;
+/** Whether a circle overlaps a wall (or, with `cover`, low cover too). */
+export function blocked(world: World, x: number, y: number, radius: number, cover: boolean): boolean {
+  for (const b of near(world, x, y)) if ((b.solid || cover) && rectDistance(b.rect, x, y) < radius) return true;
   return false;
 }
 
@@ -112,9 +92,14 @@ export function blocked(x: number, y: number, radius: number, cover: boolean): b
 function segmentHitsRect(ax: number, ay: number, bx: number, by: number, r: Rect): boolean {
   let t0 = 0, t1 = 1;
   const dx = bx - ax, dy = by - ay;
-  for (const [p, d, lo, hi] of [[ax, dx, r.x0, r.x1], [ay, dy, r.y0, r.y1]] as const) {
-    if (Math.abs(d) < 1e-9) { if (p < lo || p > hi) return false; continue; }
-    let u0 = (lo - p) / d, u1 = (hi - p) / d;
+  if (Math.abs(dx) < 1e-9) { if (ax < r.x0 || ax > r.x1) return false; } else {
+    let u0 = (r.x0 - ax) / dx, u1 = (r.x1 - ax) / dx;
+    if (u0 > u1) [u0, u1] = [u1, u0];
+    t0 = Math.max(t0, u0); t1 = Math.min(t1, u1);
+    if (t0 > t1) return false;
+  }
+  if (Math.abs(dy) < 1e-9) { if (ay < r.y0 || ay > r.y1) return false; } else {
+    let u0 = (r.y0 - ay) / dy, u1 = (r.y1 - ay) / dy;
     if (u0 > u1) [u0, u1] = [u1, u0];
     t0 = Math.max(t0, u0); t1 = Math.min(t1, u1);
     if (t0 > t1) return false;
@@ -123,118 +108,161 @@ function segmentHitsRect(ax: number, ay: number, bx: number, by: number, r: Rect
 }
 
 let stamp = 0;
-/** Whether full walls (and, with `cover`, low cover) break the line between two points. */
-export function lineBlocked(ax: number, ay: number, bx: number, by: number, cover = false): boolean {
+/** Whether walls (and, with `cover`, low cover) break the line between two points. */
+export function lineBlocked(world: World, ax: number, ay: number, bx: number, by: number, cover = false): boolean {
   stamp++;
-  const c0 = Math.max(0, Math.floor(Math.min(ax, bx) / BUCKET)), c1 = Math.min(COLS - 1, Math.floor(Math.max(ax, bx) / BUCKET));
-  const r0 = Math.max(0, Math.floor(Math.min(ay, by) / BUCKET)), r1 = Math.min(ROWS - 1, Math.floor(Math.max(ay, by) / BUCKET));
-  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
-    for (const b of buckets[r * COLS + c]) {
-      if (b.stamp === stamp || !(b.solid || cover)) continue;
-      b.stamp = stamp;
-      if (segmentHitsRect(ax, ay, bx, by, b.rect)) return true;
+  const x0 = Math.min(ax, bx), x1 = Math.max(ax, bx), y0 = Math.min(ay, by), y1 = Math.max(ay, by);
+  for (let cy = Math.floor(y0 / CELL); cy <= Math.floor(y1 / CELL); cy++) for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++) {
+    const cell = world.cell(cx, cy);
+    if (!cell.walls.length && !(cover && cell.cover.length)) continue;
+    const { buckets } = indexOf(cell);
+    const ox = cell.bounds.x0, oy = cell.bounds.y0;
+    const c0 = Math.max(0, Math.floor((x0 - ox) / BUCKET)), c1 = Math.min(BUCKETS - 1, Math.floor((x1 - ox) / BUCKET));
+    const r0 = Math.max(0, Math.floor((y0 - oy) / BUCKET)), r1 = Math.min(BUCKETS - 1, Math.floor((y1 - oy) / BUCKET));
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+      for (const b of buckets[r * BUCKETS + c]) {
+        if (b.stamp === stamp || !(b.solid || cover)) continue;
+        b.stamp = stamp;
+        if (segmentHitsRect(ax, ay, bx, by, b.rect)) return true;
+      }
     }
   }
   return false;
 }
 
-// ---------- Navigation ----------
+// ---------- Sliding local navigation ----------
 
 export const NAV_CELL = 40;
-const NAV_COLS = Math.ceil(WORLD.width / NAV_CELL), NAV_ROWS = Math.ceil(WORLD.height / NAV_CELL);
-/** Clearance from blockers for a nav cell centre to count as walkable. */
+/** The flow field covers a NAV_SIZE x NAV_SIZE window of nav cells centred on the player. */
+export const NAV_SIZE = 64;
+const NAV_PER_CELL = CELL / NAV_CELL;
 const NAV_CLEARANCE = 18;
-const walkable = new Uint8Array(NAV_COLS * NAV_ROWS);
-for (let r = 0; r < NAV_ROWS; r++) for (let c = 0; c < NAV_COLS; c++) {
-  walkable[r * NAV_COLS + c] = blocked((c + 0.5) * NAV_CELL, (r + 0.5) * NAV_CELL, NAV_CLEARANCE, true) ? 0 : 1;
-}
-const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
-
-interface Field { dist: Int16Array; time: number; cell: number }
-const fields = new WeakMap<GameState, Field>();
-const queue = new Int32Array(NAV_COLS * NAV_ROWS);
-/** Seconds between flow-field rebuilds; also rebuilt whenever the player changes cell. */
 const NAV_REFRESH = 0.3;
 
-const cellOf = (x: number, y: number) => {
-  const c = Math.min(NAV_COLS - 1, Math.max(0, Math.floor(x / NAV_CELL))), r = Math.min(NAV_ROWS - 1, Math.max(0, Math.floor(y / NAV_CELL)));
-  return r * NAV_COLS + c;
-};
-export const navWalkable = (x: number, y: number) => walkable[cellOf(x, y)] === 1;
-
-/** Nearest walkable cell to a point, searching outward in rings. */
-function nearestWalkable(cell: number): number {
-  if (walkable[cell]) return cell;
-  const c0 = cell % NAV_COLS, r0 = Math.floor(cell / NAV_COLS);
-  for (let ring = 1; ring < 6; ring++) for (let dr = -ring; dr <= ring; dr++) for (let dc = -ring; dc <= ring; dc++) {
-    const c = c0 + dc, r = r0 + dr;
-    if (c >= 0 && r >= 0 && c < NAV_COLS && r < NAV_ROWS && walkable[r * NAV_COLS + c]) return r * NAV_COLS + c;
+/** Walkability of one macro cell at nav resolution, computed once per generated cell. */
+function walkableOf(world: World, cell: Cell): Uint8Array {
+  const idx = indexOf(cell);
+  if (idx.walkable) return idx.walkable;
+  const w = new Uint8Array(NAV_PER_CELL * NAV_PER_CELL);
+  for (let r = 0; r < NAV_PER_CELL; r++) for (let c = 0; c < NAV_PER_CELL; c++) {
+    const x = cell.bounds.x0 + (c + 0.5) * NAV_CELL, y = cell.bounds.y0 + (r + 0.5) * NAV_CELL;
+    w[r * NAV_PER_CELL + c] = blocked(world, x, y, NAV_CLEARANCE, true) ? 0 : 1;
   }
-  return cell;
+  idx.walkable = w;
+  return w;
 }
 
-/** BFS distance (in cells) from the player over walkable cells, 4-connected so it stays cheap. */
-function build(field: Field, origin: number): void {
-  const { dist } = field;
+/** Walkable test at nav resolution for any world point. */
+export function navWalkable(world: World, x: number, y: number): boolean {
+  const cell = world.cellAt(x, y);
+  const c = Math.floor((x - cell.bounds.x0) / NAV_CELL), r = Math.floor((y - cell.bounds.y0) / NAV_CELL);
+  return walkableOf(world, cell)[r * NAV_PER_CELL + c] === 1;
+}
+
+interface Field { dist: Int16Array; walk: Uint8Array; ox: number; oy: number; time: number; cell: number; seed: number }
+const fields = new WeakMap<GameState, Field>();
+const queue = new Int32Array(NAV_SIZE * NAV_SIZE);
+
+function fillWindow(world: World, f: Field): void {
+  // Copy row segments macro cell by macro cell, so each cell is looked up once per row.
+  for (let r = 0; r < NAV_SIZE; r++) {
+    const gy = f.oy + r, cy = Math.floor(gy / NAV_PER_CELL), row = (gy - cy * NAV_PER_CELL) * NAV_PER_CELL;
+    for (let c = 0; c < NAV_SIZE;) {
+      const gx = f.ox + c, cx = Math.floor(gx / NAV_PER_CELL);
+      const w = walkableOf(world, world.cell(cx, cy));
+      const lx = gx - cx * NAV_PER_CELL, run = Math.min(NAV_PER_CELL - lx, NAV_SIZE - c);
+      f.walk.set(w.subarray(row + lx, row + lx + run), r * NAV_SIZE + c);
+      c += run;
+    }
+  }
+}
+
+function bfs(f: Field, origin: number): void {
+  const { dist, walk } = f;
   dist.fill(-1);
+  if (origin < 0) return;
   let head = 0, tail = 0;
   dist[origin] = 0;
   queue[tail++] = origin;
   while (head < tail) {
-    const cell = queue[head++], c = cell % NAV_COLS, next = dist[cell] + 1;
-    if (c + 1 < NAV_COLS && walkable[cell + 1] && dist[cell + 1] < 0) { dist[cell + 1] = next; queue[tail++] = cell + 1; }
-    if (c > 0 && walkable[cell - 1] && dist[cell - 1] < 0) { dist[cell - 1] = next; queue[tail++] = cell - 1; }
-    if (cell + NAV_COLS < dist.length && walkable[cell + NAV_COLS] && dist[cell + NAV_COLS] < 0) { dist[cell + NAV_COLS] = next; queue[tail++] = cell + NAV_COLS; }
-    if (cell >= NAV_COLS && walkable[cell - NAV_COLS] && dist[cell - NAV_COLS] < 0) { dist[cell - NAV_COLS] = next; queue[tail++] = cell - NAV_COLS; }
+    const cell = queue[head++], c = cell % NAV_SIZE, next = dist[cell] + 1;
+    if (c + 1 < NAV_SIZE && walk[cell + 1] && dist[cell + 1] < 0) { dist[cell + 1] = next; queue[tail++] = cell + 1; }
+    if (c > 0 && walk[cell - 1] && dist[cell - 1] < 0) { dist[cell - 1] = next; queue[tail++] = cell - 1; }
+    if (cell + NAV_SIZE < dist.length && walk[cell + NAV_SIZE] && dist[cell + NAV_SIZE] < 0) { dist[cell + NAV_SIZE] = next; queue[tail++] = cell + NAV_SIZE; }
+    if (cell >= NAV_SIZE && walk[cell - NAV_SIZE] && dist[cell - NAV_SIZE] < 0) { dist[cell - NAV_SIZE] = next; queue[tail++] = cell - NAV_SIZE; }
   }
+}
+
+/** Window-local index of a world point, or -1 outside the window. */
+function local(f: Field, x: number, y: number): number {
+  const c = Math.floor(x / NAV_CELL) - f.ox, r = Math.floor(y / NAV_CELL) - f.oy;
+  return c < 0 || r < 0 || c >= NAV_SIZE || r >= NAV_SIZE ? -1 : r * NAV_SIZE + c;
 }
 
 function field(state: GameState): Field {
   let f = fields.get(state);
-  if (!f) {
-    f = { dist: new Int16Array(NAV_COLS * NAV_ROWS), time: -Infinity, cell: -1 };
+  if (!f || f.seed !== state.worldSeed) {
+    f = { dist: new Int16Array(NAV_SIZE * NAV_SIZE), walk: new Uint8Array(NAV_SIZE * NAV_SIZE), ox: 0, oy: 0, time: -Infinity, cell: NaN, seed: state.worldSeed };
     fields.set(state, f);
   }
-  // Rebuild at most every NAV_REFRESH seconds, and only when the player changed cell
-  // (or after a wave reset rewound the clock).
   const elapsed = state.time - f.time;
-  if (elapsed >= NAV_REFRESH || elapsed < 0 || f.cell < 0) {
-    const cell = nearestWalkable(cellOf(state.player.x, state.player.y));
-    if (cell !== f.cell || elapsed < 0) build(f, cell);
-    f.cell = cell;
+  if (elapsed >= NAV_REFRESH || elapsed < 0) {
+    const px = Math.floor(state.player.x / NAV_CELL), py = Math.floor(state.player.y / NAV_CELL);
+    const key = py * 1e6 + px;
+    if (key !== f.cell || elapsed < 0) {
+      // Slide the window so the player stays at its centre, then rebuild the field.
+      const world = worldOf(state);
+      f.ox = px - NAV_SIZE / 2;
+      f.oy = py - NAV_SIZE / 2;
+      fillWindow(world, f);
+      let origin = local(f, state.player.x, state.player.y);
+      if (origin >= 0 && !f.walk[origin]) origin = nearestWalkable(f, origin);
+      bfs(f, origin);
+      f.cell = key;
+    }
     f.time = state.time;
   }
   return f;
 }
 
-/** Path distance in cells from a point to the player, or -1 when unreachable. */
-export function pathCells(state: GameState, x: number, y: number): number {
-  return field(state).dist[cellOf(x, y)];
+function nearestWalkable(f: Field, cell: number): number {
+  const c0 = cell % NAV_SIZE, r0 = Math.floor(cell / NAV_SIZE);
+  for (let ring = 1; ring < 6; ring++) for (let dr = -ring; dr <= ring; dr++) for (let dc = -ring; dc <= ring; dc++) {
+    const c = c0 + dc, r = r0 + dr;
+    if (c >= 0 && r >= 0 && c < NAV_SIZE && r < NAV_SIZE && f.walk[r * NAV_SIZE + c]) return r * NAV_SIZE + c;
+  }
+  return cell;
 }
 
+/** Path distance in nav cells from a point to the player, or -1 when unreachable or outside the window. */
+export function pathCells(state: GameState, x: number, y: number): number {
+  const f = field(state), i = local(f, x, y);
+  return i < 0 ? -1 : f.dist[i];
+}
+
+const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
+
 /**
- * Steering direction for a body chasing the player. Within a few cells, or with a
- * clear line, it heads straight at the player; otherwise it follows the flow field
- * downhill toward the neighbouring cell nearest the player.
+ * Steering direction for a body chasing the player: straight in when close or outside
+ * the window, otherwise downhill on the flow field toward the neighbour nearest the player.
  */
 export function chaseDirection(state: GameState, body: Body, out: Vec): Vec {
-  const p = state.player;
-  const f = field(state);
-  const cell = cellOf(body.x, body.y);
-  const here = f.dist[cell];
+  const p = state.player, f = field(state);
+  const i = local(f, body.x, body.y);
+  const here = i < 0 ? -1 : f.dist[i];
   let tx = p.x, ty = p.y;
-  if (here > 3 || here < 0) {
-    const c = cell % NAV_COLS, r = (cell - c) / NAV_COLS;
+  if (i >= 0 && (here > 3 || here < 0)) {
+    const c = i % NAV_SIZE, r = (i - c) / NAV_SIZE;
     let best = here < 0 ? 0x7fff : here, target = -1;
     for (const [dc, dr] of NEIGHBOURS) {
       const nc = c + dc, nr = r + dr;
-      if (nc < 0 || nr < 0 || nc >= NAV_COLS || nr >= NAV_ROWS) continue;
-      const n = nr * NAV_COLS + nc, d = f.dist[n];
+      if (nc < 0 || nr < 0 || nc >= NAV_SIZE || nr >= NAV_SIZE) continue;
+      const n = nr * NAV_SIZE + nc, d = f.dist[n];
       if (d >= 0 && d < best) { best = d; target = n; }
     }
     if (target >= 0) {
-      tx = (target % NAV_COLS + 0.5) * NAV_CELL;
-      ty = (Math.floor(target / NAV_COLS) + 0.5) * NAV_CELL;
+      tx = (f.ox + target % NAV_SIZE + 0.5) * NAV_CELL;
+      ty = (f.oy + Math.floor(target / NAV_SIZE) + 0.5) * NAV_CELL;
     }
   }
   const dx = tx - body.x, dy = ty - body.y, d = Math.sqrt(dx * dx + dy * dy);
@@ -242,20 +270,20 @@ export function chaseDirection(state: GameState, body: Body, out: Vec): Vec {
   return out;
 }
 
-// ---------- Spawning ----------
+// ---------- Spawning and culling ----------
 
 /** View half-extents used when the host hasn't reported its camera (1280x720 at 1.6x zoom). */
 export const DEFAULT_VIEW = { halfWidth: 400, halfHeight: 225 } as const;
 
 /**
- * A spawn point on walkable compound ground, reachable from the player, in a ring just
- * outside the camera view. Falls back to any reachable cell at least 300 units away.
+ * A spawn point on walkable ground, reachable from the player, in a ring just outside
+ * the camera view. Falls back to any reachable window cell at least 300 units away.
  */
 export function spawnPoint(state: GameState, radius: number, out: Vec): Vec {
   const view = state.view ?? DEFAULT_VIEW;
+  const world = worldOf(state);
   const p = state.player;
-  const valid = (x: number, y: number) => x > 0 && y > 0 && x < WORLD.width && y < WORLD.height
-    && !blocked(x, y, radius + 4, true) && pathCells(state, x, y) >= 0;
+  const valid = (x: number, y: number) => !blocked(world, x, y, radius + 4, true) && pathCells(state, x, y) >= 0;
   for (let attempt = 0; attempt < 16; attempt++) {
     const a = state.rng.next() * Math.PI * 2, cos = Math.cos(a), sin = Math.sin(a);
     const edge = Math.min(view.halfWidth / Math.max(1e-6, Math.abs(cos)), view.halfHeight / Math.max(1e-6, Math.abs(sin)));
@@ -265,13 +293,42 @@ export function spawnPoint(state: GameState, radius: number, out: Vec): Vec {
   }
   const f = field(state);
   for (let attempt = 0; attempt < 64; attempt++) {
-    const cell = Math.floor(state.rng.next() * f.dist.length);
-    if (f.dist[cell] < 0) continue;
-    const x = (cell % NAV_COLS + 0.5) * NAV_CELL, y = (Math.floor(cell / NAV_COLS) + 0.5) * NAV_CELL;
+    const i = Math.floor(state.rng.next() * f.dist.length);
+    if (f.dist[i] < 0) continue;
+    const x = (f.ox + i % NAV_SIZE + 0.5) * NAV_CELL, y = (f.oy + Math.floor(i / NAV_SIZE) + 0.5) * NAV_CELL;
     if (Math.hypot(x - p.x, y - p.y) >= 300 && valid(x, y)) { out.x = x; out.y = y; return out; }
   }
-  out.x = WORLD.start.x; out.y = WORLD.start.y;
+  out.x = p.x + 300; out.y = p.y;
   return out;
 }
 
-export const NAV_GRID = { cols: NAV_COLS, rows: NAV_ROWS, cell: NAV_CELL, walkable } as const;
+/** Seconds an enemy may stay stranded before it is brought back near the player. */
+export const STRAND_TIME = 2.5;
+const strand = new WeakMap<Enemy, number>();
+const respawn: Vec = { x: 0, y: 0 };
+
+/**
+ * Enemies left far behind (well past the view, outside the nav window, or with no path)
+ * are moved back into the spawn ring after STRAND_TIME, keeping their health, so combat
+ * stays dense as the player travels. Returns how many were moved this call.
+ */
+export function cullStragglers(state: GameState, dt: number): number {
+  const view = state.view ?? DEFAULT_VIEW;
+  const limit = Math.hypot(view.halfWidth, view.halfHeight) + 700;
+  const p = state.player;
+  let moved = 0;
+  for (const e of state.enemies) {
+    if (e.hp <= 0 || e.spawnTime > 0) continue;
+    const far = Math.hypot(e.x - p.x, e.y - p.y) > limit || pathCells(state, e.x, e.y) < 0;
+    if (!far) { strand.delete(e); continue; }
+    const t = (strand.get(e) ?? 0) + dt;
+    if (t < STRAND_TIME) { strand.set(e, t); continue; }
+    strand.delete(e);
+    spawnPoint(state, e.radius, respawn);
+    e.x = respawn.x; e.y = respawn.y;
+    e.impulse.x = e.impulse.y = 0;
+    e.chargeTell = e.chargeTime = 0;
+    moved++;
+  }
+  return moved;
+}

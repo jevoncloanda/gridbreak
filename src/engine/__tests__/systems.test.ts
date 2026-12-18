@@ -1,9 +1,9 @@
 import { expect, it, vi } from 'vitest';
 import { damagePlayer, tickCombat } from '../combat';
 import { WEAPONS } from '../data/weapons';
-import { WORLD } from '../data/world';
+import { worldFor } from '../worldgen';
 import { createGame } from '../sim';
-const { x: X, y: Y } = WORLD.start;
+const { x: X, y: Y } = worldFor(1).start;
 import type { Enemy, Projectile } from '../types';
 
 function enemy(id: number, offset: number): Enemy {

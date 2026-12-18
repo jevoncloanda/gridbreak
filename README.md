@@ -1,6 +1,6 @@
 # GRIDBREAK
 
-GRIDBREAK is a top-down tactical survival game that runs in the browser on desktop and mobile. Hold a fenced neighbourhood compound for ten waves, spend Salvage at the Armory between waves to build your loadout, and take down the Juggernaut. After a win you can keep going in Endless mode.
+GRIDBREAK is a top-down tactical survival game that runs in the browser on desktop and mobile. Fight through an endless, procedurally generated neighbourhood for ten waves, spend Salvage at the Armory between waves to build your loadout, and take down the Juggernaut. After a win you can keep going in Endless mode. Every run is a new map.
 
 The game runs entirely on your device. It has no server, account or tracking. It is written in TypeScript, draws with Canvas 2D, and makes its sound effects with the Web Audio API.
 
@@ -45,7 +45,7 @@ Your weapons fire automatically at the nearest enemy you can see, so you only ne
 
 Prices rise each wave. You can carry six weapons: the Glock 17, M870, MP5, M24 DMR, AK-47 and Riot Launcher, each in four tiers.
 
-**In the compound**, building walls stop movement and every bullet, and your weapons won't fire at an enemy behind a wall. Low cover (tables, counters, crates, hedges and parked cars) blocks movement and enemy fire, but your own shots pass over it. Enemies arrive from just outside your view and find their way through doorways. The minimap in the top-right corner shows the compound, you, and every enemy.
+**In the neighbourhood**, the world goes on in every direction: winding streets and dirt paths connect scattered shacks, houses, L-shaped homes, corner stores, workshops, apartments, fenced yards, parks and parking lots, each placed and rotated differently every run. Building walls stop movement and every bullet, and your weapons won't fire at an enemy behind a wall. Low cover (tables, counters, crates, hedges, fences and parked cars) blocks movement and enemy fire, but your own shots pass over it. Tree canopies turn see-through when someone stands under them. Enemies arrive from just outside your view and find their way through doorways; any left far behind are brought back near you. The radar in the top-right corner is centred on you and shows nearby streets, walls, cover and every enemy.
 
 ## Commands
 
@@ -84,9 +84,9 @@ Every URL in the build is relative, so `dist/` works from a domain root (`https:
 
 | Path | Contents |
 |---|---|
-| `src/engine/` | Game rules: simulation, combat, shop, enemies, waves, the compound map, navigation and the balance bot. Pure TypeScript with no browser APIs, so it can be tested headlessly. |
-| `src/render/` | Canvas renderer, procedural compound art baked into chunks, sprite loading and visual effects. |
-| `src/ui/` | HUD, minimap, menus, Armory, gun art and touch controls. |
+| `src/engine/` | Game rules: simulation, combat, shop, enemies, waves, the seeded world generator, collision, navigation and the balance bot. Pure TypeScript with no browser APIs, so it can be tested headlessly. |
+| `src/render/` | Canvas renderer, procedural world art baked on demand into cached chunks, radar minimap, sprite loading and visual effects. |
+| `src/ui/` | HUD, menus, Armory, gun and item art, and touch controls. |
 | `src/audio/` | Procedural sound effects. |
 | `src/storage/` | Save file and its migrations. |
 | `e2e/` | Playwright browser smoke tests. |
@@ -98,6 +98,6 @@ Every URL in the build is relative, so `dist/` works from a domain root (`https:
 
 The character and tile sprites come from the [Top-down Shooter](https://kenney.nl/assets/top-down-shooter) pack by [Kenney](https://www.kenney.nl), released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Only the files the game uses are included, in `public/assets/pack/`, together with the pack's `License.txt`.
 
-The compound art (floors, walls, furniture, vehicles, trees), gun art, item icons, app icon and sound effects are drawn in code for this project.
+The world art (streets, floors, walls, furniture, vehicles, trees), gun art, item icons, app icon and sound effects are drawn in code for this project. Item icons can later be swapped for painted PNGs in `public/assets/items/` by listing them in `ITEM_IMAGE_OVERRIDES` in `src/ui/icons.ts`.
 
 The source code does not have a licence yet. Until one is added, all rights are reserved by the author.

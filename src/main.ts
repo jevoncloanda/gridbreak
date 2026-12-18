@@ -29,8 +29,8 @@ window.addEventListener('keydown', () => synth.unlock());
 let state = createGame(1, override);
 let title = true, paused = false, dash = false, accumulator = 0, loading = true;
 let tally: RunTally = { kills: 0, won: false };
-loadAssets().then(async assets => {
-  await canvas.setAssets(assets);
+loadAssets().then(assets => {
+  canvas.setAssets(assets);
   canvas.prewarm(ctx => effects.prewarm(ctx));
   loading = false;
   if (title) refresh();
@@ -46,11 +46,18 @@ const hud = new Hud(hudRoot, { pause: togglePause, mute });
 // Transitions restart the clock so the first wave frame doesn't fast-forward through
 // ticks to make up for the time spent building or tearing down a menu.
 function clearInput() { keys.clear(); touch.reset(); dash = false; accumulator = 0; last = performance.now(); }
+/** A new run seed (and so a new map) for every Play or Restart; tests pass fixed seeds to createGame. */
+function freshSeed(): number {
+  const cell = new Uint32Array(1);
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(cell);
+  else cell[0] = Math.random() * 0x100000000;
+  return cell[0];
+}
 function running() { return !title && !paused && state.phase === 'wave'; }
 function restart() {
   // Bank an abandoned run's kills before replacing it.
   if (!title) { recordRun(save, state, tally, false); writeSave(save); }
-  state = createGame(Math.random() * 0x100000000 >>> 0, override, { weapon: save.weapon, difficulty: save.difficulty });
+  state = createGame(freshSeed(), override, { weapon: save.weapon, difficulty: save.difficulty });
   if (fullLoadout) {
     const extras = (['pulse', 'scatter', 'arc', 'rail', 'cryo', 'coil'] as const).filter(kind => kind !== save.weapon);
     for (const kind of extras.slice(0, WEAPON_LIMIT - 1)) state.player.weapons.push({ kind, tier: 1, cooldown: 0 });

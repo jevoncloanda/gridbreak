@@ -3,7 +3,7 @@ import { DASH_COOLDOWN, enemyMaxHp } from '../engine/sim';
 import type { GameState } from '../engine/types';
 import { SCRAP_ICON } from '../render/assets';
 import { MUTED_ICON, PAUSE_ICON, SOUND_ICON } from './icons';
-import { Minimap } from './minimap';
+import { Minimap } from '../render/minimap';
 
 function text(node: HTMLElement, value: string): void {
   if (node.textContent !== value) node.textContent = value;

@@ -1,24 +1,25 @@
 /// <reference lib="dom" />
 
-import { ALL_WALLS, WORLD, type Building, type Cover, type Decor, type FloorKind, type Rect } from '../engine/data/world';
-import { mulberry32 } from '../engine/rng';
+import type { Cover, Decor, FloorKind, GroundKind, Rect, Tree } from '../engine/data/structures';
+import { CELL, hash4, type Road, type Structure, type World } from '../engine/worldgen';
 import type { Assets, Sprite } from './assets';
 
 /*
- * Procedural art for the compound, painted in world coordinates. `paintWorld` draws
- * everything that touches one rectangle, so chunks can be baked independently and
- * still meet seamlessly: per-feature randomness comes from a coordinate hash or a
- * list precomputed once from the world seed, never from a per-chunk sequence.
+ * Procedural art for the streamed world, painted in world coordinates. `paintWorld`
+ * draws everything that touches one rectangle, so 512 px chunks can be baked on demand
+ * and still meet seamlessly: all variation comes from coordinate hashes, never from a
+ * per-chunk random sequence.
  *
  * Palette: muted daylight matte. Sun from the top-left, so every cast shadow falls
- * down and to the right.
+ * down and to the right. Tree canopies are not baked; the canvas draws them per frame
+ * so they can fade when someone walks underneath.
  */
 
 type Ctx = CanvasRenderingContext2D;
 
 export const PALETTE = {
   grass: '#7b8757', grassDark: '#6c784b', grassLight: '#8b9765',
-  dirt: '#b7a17b', dirtDark: '#a48d68',
+  dirt: '#b7a17b', dirtDark: '#a48d68', lawn: '#86955e',
   asphalt: '#5d6064', asphaltLight: '#6a6d70', lane: '#e3d6a4', curb: '#cfcac0', sidewalk: '#b9b5ab', joint: '#a19d93',
   concrete: '#a9a69f', wood: '#b07c4b', woodDark: '#8f6139', tile: '#d2d5d0', tileAlt: '#bcc3c1', grout: '#a7aeac',
   carpet: '#8a7378', carpetAlt: '#7a8794',
@@ -36,97 +37,76 @@ const intersects = (r: Rect, view: Rect, pad = 0) =>
 
 /** Integer hash in [0, 1) for stable per-feature variation. */
 function hash(a: number, b = 0, c = 0): number {
-  let h = Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul(b | 0, 0x165667b1) ^ Math.imul(c | 0, 0x9e3779b9);
-  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-
-// Ground speckles and grass tufts, fixed for the world seed.
-interface Blob { x: number; y: number; r: number; color: string; alpha: number }
-const blobs: Blob[] = [];
-{
-  const rng = mulberry32(WORLD.seed ^ 0x51ab);
-  for (let i = 0; i < 2600; i++) {
-    const x = -200 + rng.next() * (WORLD.width + 400), y = -200 + rng.next() * (WORLD.height + 400);
-    const tone = rng.next();
-    blobs.push({ x, y, r: 6 + rng.next() * 26, color: tone < 0.5 ? PALETTE.grassDark : PALETTE.grassLight, alpha: 0.25 + rng.next() * 0.35 });
-  }
+  return hash4(a, b, c, 0x51ab);
 }
 
 const rect = (x0: number, y0: number, x1: number, y1: number): Rect => ({ x0, y0, x1, y1 });
 const fillRect = (ctx: Ctx, r: Rect) => ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
 
-function ground(ctx: Ctx, view: Rect): void {
+/** Grass with hashed tufts on a 128-unit lattice, so any rectangle paints the same blobs. */
+function ground(ctx: Ctx, view: Rect, seed: number): void {
   ctx.fillStyle = PALETTE.grass;
   fillRect(ctx, view);
-  for (const b of blobs) {
-    if (b.x + b.r < view.x0 || b.x - b.r > view.x1 || b.y + b.r < view.y0 || b.y - b.r > view.y1) continue;
-    ctx.globalAlpha = b.alpha;
-    ctx.fillStyle = b.color;
-    ctx.beginPath();
-    ctx.ellipse(b.x, b.y, b.r, b.r * 0.7, (b.x * 0.01) % Math.PI, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  // Dusty courtyards with tyre-worn speckle.
-  for (const c of WORLD.courtyards) {
-    if (!intersects(c, view)) continue;
-    ctx.fillStyle = PALETTE.dirt;
-    fillRect(ctx, c);
-    ctx.fillStyle = PALETTE.dirtDark;
-    for (let y = Math.floor(Math.max(c.y0, view.y0) / 24) * 24; y < Math.min(c.y1, view.y1); y += 24) {
-      for (let x = Math.floor(Math.max(c.x0, view.x0) / 24) * 24; x < Math.min(c.x1, view.x1); x += 24) {
-        const h = hash(x, y, 7);
-        if (h < 0.45) continue;
-        ctx.globalAlpha = 0.25 + h * 0.3;
-        ctx.fillRect(x + h * 18, y + hash(y, x) * 18, 2 + h * 4, 2 + h * 3);
+  const G = 128;
+  for (let gy = Math.floor((view.y0 - 40) / G); gy <= Math.floor((view.y1 + 40) / G); gy++) {
+    for (let gx = Math.floor((view.x0 - 40) / G); gx <= Math.floor((view.x1 + 40) / G); gx++) {
+      for (let k = 0; k < 3; k++) {
+        const h = hash4(seed, gx, gy, k + 11);
+        const x = (gx + hash4(seed, gx, gy, k + 21)) * G, y = (gy + hash4(seed, gx, gy, k + 31)) * G, r = 6 + h * 26;
+        ctx.globalAlpha = 0.25 + hash4(seed, gx, gy, k + 41) * 0.35;
+        ctx.fillStyle = h < 0.5 ? PALETTE.grassDark : PALETTE.grassLight;
+        ctx.beginPath();
+        ctx.ellipse(x, y, r, r * 0.7, (x * 0.01) % Math.PI, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** Ground patch under an open site: a dusty yard, a mown lawn or a parking lot. */
+function sitePatch(ctx: Ctx, kind: GroundKind, r: Rect): void {
+  const pad = 30;
+  const patch = rect(r.x0 - pad, r.y0 - pad, r.x1 + pad, r.y1 + pad);
+  ctx.fillStyle = kind === 'dirt' ? PALETTE.dirt : kind === 'lawn' ? PALETTE.lawn : PALETTE.asphalt;
+  roundRect(ctx, patch, 26);
+  ctx.fill();
+  if (kind === 'dirt') {
+    ctx.fillStyle = PALETTE.dirtDark;
+    for (let y = patch.y0; y < patch.y1; y += 24) for (let x = patch.x0; x < patch.x1; x += 24) {
+      const h = hash(x, y, 7);
+      if (h < 0.5) continue;
+      ctx.globalAlpha = 0.25 + h * 0.3;
+      ctx.fillRect(x + h * 18, y + hash(y, x) * 18, 2 + h * 4, 2 + h * 3);
+    }
     ctx.globalAlpha = 1;
+  } else if (kind === 'asphalt') {
+    ctx.strokeStyle = PALETTE.curb;
+    ctx.lineWidth = 5;
+    roundRect(ctx, patch, 26);
+    ctx.stroke();
   }
 }
 
-function street(ctx: Ctx, view: Rect): void {
-  for (const s of WORLD.sidewalks) {
-    if (!intersects(s, view)) continue;
-    ctx.fillStyle = PALETTE.sidewalk;
-    fillRect(ctx, s);
-    ctx.strokeStyle = PALETTE.joint;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    for (let x = Math.floor(view.x0 / 60) * 60; x <= view.x1; x += 60) { ctx.moveTo(x, s.y0); ctx.lineTo(x, s.y1); }
-    ctx.stroke();
+/** Streets (sidewalk, curb, asphalt, centre dashes) and dirt paths as stroked polylines. */
+function roads(ctx: Ctx, list: readonly Road[]): void {
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const line = (r: Road) => { ctx.beginPath(); ctx.moveTo(r.ax, r.ay); ctx.lineTo(r.bx, r.by); };
+  // Layered passes so junctions blend: dirt and sidewalks first, then curbs, asphalt, paint.
+  for (const r of list) if (r.kind === 'dirt') {
+    line(r); ctx.strokeStyle = PALETTE.dirtDark; ctx.lineWidth = r.width + 10; ctx.stroke();
+    line(r); ctx.strokeStyle = PALETTE.dirt; ctx.lineWidth = r.width; ctx.stroke();
   }
-  for (const p of WORLD.paths) {
-    if (!intersects(p, view)) continue;
-    ctx.fillStyle = PALETTE.sidewalk;
-    fillRect(ctx, p);
+  for (const r of list) if (r.kind === 'street') { line(r); ctx.strokeStyle = PALETTE.sidewalk; ctx.lineWidth = r.width + 120; ctx.stroke(); }
+  for (const r of list) if (r.kind === 'street') { line(r); ctx.strokeStyle = PALETTE.curb; ctx.lineWidth = r.width + 12; ctx.stroke(); }
+  for (const r of list) if (r.kind === 'street') { line(r); ctx.strokeStyle = PALETTE.asphalt; ctx.lineWidth = r.width; ctx.stroke(); }
+  ctx.setLineDash([60, 60]);
+  for (const r of list) if (r.kind === 'street') {
+    line(r); ctx.strokeStyle = PALETTE.lane; ctx.globalAlpha = 0.75; ctx.lineWidth = 6; ctx.stroke();
   }
-  const road = WORLD.road;
-  if (intersects(road, view)) {
-    ctx.fillStyle = PALETTE.asphalt;
-    fillRect(ctx, road);
-    ctx.fillStyle = PALETTE.asphaltLight;
-    for (let y = road.y0; y < road.y1; y += 16) for (let x = Math.floor(view.x0 / 16) * 16; x < view.x1; x += 16) {
-      const h = hash(x, y, 3);
-      if (h > 0.3) continue;
-      ctx.globalAlpha = 0.5;
-      ctx.fillRect(x + h * 40, y + hash(x, y, 9) * 12, 2, 2);
-    }
-    ctx.globalAlpha = 1;
-    // Curbs, faded centre dashes and a crosswalk at the start point.
-    ctx.fillStyle = PALETTE.curb;
-    ctx.fillRect(road.x0, road.y0 - 3, road.x1 - road.x0, 6);
-    ctx.fillRect(road.x0, road.y1 - 3, road.x1 - road.x0, 6);
-    ctx.fillStyle = PALETTE.lane;
-    ctx.globalAlpha = 0.8;
-    const mid = (road.y0 + road.y1) / 2;
-    for (let x = Math.floor(view.x0 / 120) * 120; x < view.x1; x += 120) ctx.fillRect(x, mid - 3, 60, 6);
-    ctx.globalAlpha = 0.7;
-    for (let y = road.y0 + 14; y < road.y1 - 14; y += 26) ctx.fillRect(WORLD.start.x - 220, y, 90, 14);
-    ctx.globalAlpha = 1;
-  }
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
 }
 
 function floor(ctx: Ctx, kind: FloorKind, r: Rect, seed: number): void {
@@ -253,6 +233,18 @@ function decorPiece(ctx: Ctx, d: Decor): void {
     case 'desk':
       ctx.fillStyle = '#8a6a48'; roundRect(ctx, r, 2); ctx.fill(); ctx.stroke();
       return;
+    case 'parking': {
+      // Painted bay lines across the row, every 95 units.
+      ctx.strokeStyle = 'rgba(230, 224, 200, 0.7)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      const along = w > h;
+      for (let t = along ? r.x0 : r.y0; t <= (along ? r.x1 : r.y1); t += 95) {
+        if (along) { ctx.moveTo(t, r.y0); ctx.lineTo(t, r.y1); } else { ctx.moveTo(r.x0, t); ctx.lineTo(r.x1, t); }
+      }
+      ctx.stroke();
+      return;
+    }
   }
 }
 
@@ -262,6 +254,13 @@ function coverPiece(ctx: Ctx, c: Cover, sprites: Assets['tiles'] | undefined): v
     ctx.lineWidth = 2;
     ctx.strokeStyle = 'rgba(36, 32, 26, 0.7)';
     switch (c.kind) {
+      case 'fence':
+        // Weathered plank fence: rails with a post every 60 units.
+        ctx.fillStyle = PALETTE.fenceRail; ctx.fillRect(r.x0, r.y0, w, h); ctx.strokeRect(r.x0, r.y0, w, h);
+        ctx.fillStyle = PALETTE.fence;
+        if (w > h) for (let x = r.x0; x <= r.x1; x += 60) ctx.fillRect(Math.min(x, r.x1 - 10), r.y0 - 3, 10, h + 6);
+        else for (let y = r.y0; y <= r.y1; y += 60) ctx.fillRect(r.x0 - 3, Math.min(y, r.y1 - 10), w + 6, 10);
+        break;
       case 'table':
         ctx.fillStyle = '#8a5f3c'; roundRect(ctx, r, 4); ctx.fill(); ctx.stroke();
         ctx.fillStyle = 'rgba(255, 240, 210, 0.16)'; ctx.fillRect(r.x0 + 4, r.y0 + 4, w - 8, 5);
@@ -310,7 +309,7 @@ function wall(ctx: Ctx, r: Rect): void {
   ctx.fillRect(r.x0 + 2, r.y0 + 2, r.x1 - r.x0 - 6, r.y1 - r.y0 - 6);
 }
 
-function doors(ctx: Ctx, b: Building): void {
+function doors(ctx: Ctx, b: Structure): void {
   for (const d of b.doors) {
     const span = d.to - d.from, leaf = span / 2 - 6, h = hash(d.from, d.at);
     // Threshold strip across the opening.
@@ -343,87 +342,91 @@ function doors(ctx: Ctx, b: Building): void {
   }
 }
 
-function fence(ctx: Ctx, view: Rect): void {
-  const pts = WORLD.boundary;
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
-  ctx.closePath();
-  ctx.strokeStyle = 'rgba(28, 30, 24, 0.25)';
-  ctx.lineWidth = 10;
-  ctx.save();
-  ctx.translate(SUN.x * 0.5, SUN.y * 0.5);
-  ctx.stroke();
-  ctx.restore();
-  ctx.strokeStyle = PALETTE.fenceRail;
-  ctx.lineWidth = 7;
-  ctx.stroke();
-  ctx.strokeStyle = PALETTE.fence;
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  // Posts every 60 units.
-  ctx.fillStyle = PALETTE.fence;
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i], b = pts[(i + 1) % pts.length], length = Math.hypot(b.x - a.x, b.y - a.y);
-    for (let d = 0; d < length; d += 60) {
-      const x = a.x + (b.x - a.x) * d / length, y = a.y + (b.y - a.y) * d / length;
-      if (x < view.x0 - 10 || x > view.x1 + 10 || y < view.y0 - 10 || y > view.y1 + 10) continue;
-      ctx.fillRect(x - 5, y - 5, 10, 10);
-    }
-  }
+/** Soft grounded shadow under a tree, baked into chunks; the canopy itself is drawn live. */
+function treeShadow(ctx: Ctx, t: Tree): void {
+  ctx.fillStyle = 'rgba(28, 30, 24, 0.18)';
+  ctx.beginPath(); ctx.ellipse(t.x + 30, t.y + 36, t.radius * 1.12, t.radius * 0.92, 0.3, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(28, 30, 24, 0.16)';
+  ctx.beginPath(); ctx.ellipse(t.x + 22, t.y + 26, t.radius * 0.86, t.radius * 0.7, 0.3, 0, Math.PI * 2); ctx.fill();
+  // Trunk base.
+  ctx.fillStyle = '#5a4632';
+  ctx.beginPath(); ctx.arc(t.x + 3, t.y + 4, Math.max(5, t.radius * 0.12), 0, Math.PI * 2); ctx.fill();
 }
 
-function trees(ctx: Ctx, view: Rect, shadowPass: boolean): void {
-  for (const t of WORLD.trees) {
-    if (!intersects(rect(t.x - t.radius, t.y - t.radius, t.x + t.radius, t.y + t.radius), view, 60)) continue;
-    if (shadowPass) {
-      ctx.fillStyle = PALETTE.shadow;
-      ctx.beginPath(); ctx.ellipse(t.x + 26, t.y + 32, t.radius, t.radius * 0.85, 0, 0, Math.PI * 2); ctx.fill();
-      continue;
-    }
-    ctx.fillStyle = PALETTE.treeDark;
-    ctx.beginPath(); ctx.arc(t.x, t.y, t.radius, 0, Math.PI * 2); ctx.fill();
-    for (let k = 0; k < 5; k++) {
-      const a = hash(t.x, t.y, k) * Math.PI * 2, d = t.radius * 0.45;
-      ctx.fillStyle = k % 2 ? PALETTE.tree : PALETTE.treeLight;
-      ctx.beginPath(); ctx.arc(t.x + Math.cos(a) * d - 4, t.y + Math.sin(a) * d - 4, t.radius * 0.5, 0, Math.PI * 2); ctx.fill();
+/** Scalloped multi-lobe outline around a centre, as one closed path of arcs. */
+function lobes(t: Tree, scale: number, salt: number): Path2D {
+  const path = new Path2D();
+  const n = 7 + Math.floor(hash4(t.seed, salt, 1, 0) * 4);
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + hash4(t.seed, salt, i, 2) * 0.5;
+    const d = t.radius * scale * (0.55 + hash4(t.seed, salt, i, 3) * 0.2);
+    const r = t.radius * scale * (0.42 + hash4(t.seed, salt, i, 4) * 0.18);
+    path.moveTo(t.x + Math.cos(a) * d + r, t.y + Math.sin(a) * d);
+    path.arc(t.x + Math.cos(a) * d, t.y + Math.sin(a) * d, r, 0, Math.PI * 2);
+  }
+  path.moveTo(t.x + t.radius * scale * 0.62, t.y);
+  path.arc(t.x, t.y, t.radius * scale * 0.62, 0, Math.PI * 2);
+  return path;
+}
+
+export interface Canopy { dark: Path2D; mid: Path2D; light: Path2D }
+/** Builds the three foliage layers of a tree once; the canvas caches them per tree. */
+export function canopyOf(t: Tree): Canopy {
+  return { dark: lobes(t, 1, 1), mid: lobes({ ...t, x: t.x - 4, y: t.y - 5 }, 0.84, 2), light: lobes({ ...t, x: t.x - 12, y: t.y - 14 }, 0.5, 3) };
+}
+
+/** Paints a canopy at the given opacity: dark underside, main foliage, sunlit top-left lobes. */
+export function drawCanopy(ctx: Ctx, c: Canopy, alpha: number): void {
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = PALETTE.treeDark; ctx.fill(c.dark);
+  ctx.strokeStyle = 'rgba(30, 38, 20, 0.6)'; ctx.lineWidth = 1.5; ctx.stroke(c.dark);
+  ctx.fillStyle = PALETTE.tree; ctx.fill(c.mid);
+  ctx.fillStyle = PALETTE.treeLight; ctx.fill(c.light);
+  ctx.globalAlpha = 1;
+}
+
+/** Structures, trees and roads touching a rectangle, gathered from the cells under it. */
+export function contentsNear(world: World, view: Rect, pad: number): { structures: Structure[]; trees: Tree[]; roads: Road[] } {
+  const structures: Structure[] = [], trees: Tree[] = [];
+  for (let cy = Math.floor((view.y0 - pad) / CELL); cy <= Math.floor((view.y1 + pad) / CELL); cy++) {
+    for (let cx = Math.floor((view.x0 - pad) / CELL); cx <= Math.floor((view.x1 + pad) / CELL); cx++) {
+      const cell = world.cell(cx, cy);
+      for (const s of cell.structures) if (intersects(s.bounds, view, pad)) structures.push(s);
+      for (const t of cell.trees) if (intersects(rect(t.x - t.radius, t.y - t.radius, t.x + t.radius, t.y + t.radius), view, pad)) trees.push(t);
     }
   }
+  return { structures, trees, roads: world.roadsNear(view, pad) };
 }
 
 /** Paints every static feature that touches `view` (world coordinates) into `ctx`. */
-export function paintWorld(ctx: Ctx, view: Rect, assets: Assets | undefined): void {
+export function paintWorld(ctx: Ctx, view: Rect, world: World, assets: Assets | undefined): void {
   const pad = 80;
-  ground(ctx, view);
-  street(ctx, view);
-  WORLD.buildings.forEach((b, bi) => {
-    if (!intersects(b.bounds, view, pad)) return;
-    b.rooms.forEach((room, ri) => floor(ctx, room.floor, room.rect, bi * 16 + ri + 1));
-    for (const d of b.decor) if (d.kind === 'rug') decorPiece(ctx, d);
+  const { structures, trees, roads: roadList } = contentsNear(world, view, pad);
+  ground(ctx, view, world.seed);
+  roads(ctx, roadList);
+  structures.forEach(s => {
+    if (s.ground) sitePatch(ctx, s.ground, s.bounds);
+    s.rooms.forEach(room => floor(ctx, room.floor, room.rect, Math.floor(room.rect.x0 * 7 + room.rect.y0 * 13)));
+    for (const d of s.decor) if (d.kind === 'rug' || d.kind === 'parking') decorPiece(ctx, d);
   });
 
   // Shadow pass, all at once so no shadow lands on top of a neighbouring object.
   ctx.fillStyle = PALETTE.shadow;
-  for (const w of ALL_WALLS) if (intersects(w, view, pad)) shadowOf(ctx, w, 30, 0);
-  for (const b of WORLD.buildings) {
-    if (!intersects(b.bounds, view, pad)) continue;
-    for (const c of b.cover) for (const r of c.rects) shadowOf(ctx, r, 12);
-    for (const d of b.decor) if (d.kind !== 'rug') shadowOf(ctx, d.rect, 6);
+  for (const s of structures) {
+    for (const w of s.walls) shadowOf(ctx, w, 30, 0);
+    const outdoor = s.walls.length === 0;
+    for (const c of s.cover) for (const r of c.rects) shadowOf(ctx, r, c.kind === 'car' ? 20 : c.kind === 'fence' ? 10 : outdoor ? 14 : 12, c.kind === 'car' || c.kind === 'hedge' ? 14 : 3);
+    for (const d of s.decor) if (d.kind !== 'rug' && d.kind !== 'parking') shadowOf(ctx, d.rect, 6);
   }
-  for (const c of WORLD.outdoorCover) for (const r of c.rects) if (intersects(r, view, pad)) shadowOf(ctx, r, c.kind === 'car' ? 20 : 14, 14);
-  trees(ctx, view, true);
+  for (const t of trees) treeShadow(ctx, t);
 
-  for (const b of WORLD.buildings) {
-    if (!intersects(b.bounds, view, pad)) continue;
-    for (const d of b.decor) if (d.kind !== 'rug') decorPiece(ctx, d);
-    for (const c of b.cover) coverPiece(ctx, c, assets?.tiles);
+  for (const s of structures) {
+    for (const d of s.decor) if (d.kind !== 'rug' && d.kind !== 'parking') decorPiece(ctx, d);
+    for (const c of s.cover) coverPiece(ctx, c, assets?.tiles);
   }
-  for (const c of WORLD.outdoorCover) if (c.rects.some(r => intersects(r, view, pad))) coverPiece(ctx, c, assets?.tiles);
-  for (const w of ALL_WALLS) if (intersects(w, view, pad)) wall(ctx, w);
+  for (const s of structures) for (const w of s.walls) wall(ctx, w);
   ctx.strokeStyle = PALETTE.wallLine;
   ctx.lineWidth = 1.5;
-  for (const w of ALL_WALLS) if (intersects(w, view, pad)) ctx.strokeRect(w.x0 + 0.75, w.y0 + 0.75, w.x1 - w.x0 - 1.5, w.y1 - w.y0 - 1.5);
-  for (const b of WORLD.buildings) if (intersects(b.bounds, view, pad)) doors(ctx, b);
-  fence(ctx, view);
-  trees(ctx, view, false);
+  for (const s of structures) for (const w of s.walls) ctx.strokeRect(w.x0 + 0.75, w.y0 + 0.75, w.x1 - w.x0 - 1.5, w.y1 - w.y0 - 1.5);
+  for (const s of structures) doors(ctx, s);
 }

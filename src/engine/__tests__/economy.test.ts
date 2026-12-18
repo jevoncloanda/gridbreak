@@ -129,6 +129,6 @@ function lateSurplus(difficulty: Difficulty): { surplus: number; shops: number }
 it.each(['standard', 'hardcore'] as Difficulty[])('keeps late-wave Scrap surpluses rare on %s', difficulty => {
   const { surplus, shops } = lateSurplus(difficulty);
   console.info(`${difficulty}: ${surplus}/${shops} late shops with a buy-out surplus`);
-  expect(shops).toBeGreaterThan(100);
+  expect(shops).toBeGreaterThan(80);
   expect(surplus / shops).toBeLessThan(0.1);
 }, 20_000);

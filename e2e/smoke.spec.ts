@@ -53,6 +53,18 @@ async function expectViewportFit(page: Page, selector: string) {
   })).toBe(true);
 }
 
+/** Every Armory button label (Buy, Choose, Sell...) renders on one line, never split mid-word. */
+async function expectButtonLabelsUnbroken(page: Page) {
+  const broken = await page.locator('.shop-panel .button-label').evaluateAll(labels => labels
+    .filter(label => {
+      const style = getComputedStyle(label);
+      const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5;
+      return label.getBoundingClientRect().height > line * 1.4 || label.scrollWidth > label.clientWidth + 1;
+    })
+    .map(label => label.textContent));
+  expect(broken, 'button labels wrapped mid-word').toEqual([]);
+}
+
 const errors = new WeakMap<Page, string[]>();
 
 test.beforeEach(async ({ page }) => {
@@ -93,8 +105,9 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   await expect(arena).toHaveAttribute('data-assets', 'ready');
   await expect(arena).toHaveAttribute('data-assets-failed', '0');
   expect(Number(await arena.getAttribute('data-assets-loaded'))).toBeGreaterThan(20);
-  // The compound is pre-baked into 512 px chunks before Play unlocks.
-  expect(Number(await arena.getAttribute('data-chunks'))).toBeGreaterThanOrEqual(42);
+  // World chunks are baked on demand around the camera and kept in a bounded LRU cache.
+  await expect.poll(async () => Number(await arena.getAttribute('data-chunks'))).toBeGreaterThan(0);
+  expect(Number(await arena.getAttribute('data-chunks'))).toBeLessThanOrEqual(32);
   const mute = title.getByRole('button', { name: 'Mute audio' });
   await expect(mute).toHaveAttribute('aria-pressed', 'false');
   // Non-default loadout: the choice must reach the engine and persist.
@@ -160,6 +173,7 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   // The HUD stays up behind the pause menu, so layout checks run with the clock frozen.
   await expectViewportFit(page, '#hud');
   await expectImagesLoaded(page, '#hud');
+  expect(Number(await page.locator('#arena').getAttribute('data-chunks'))).toBeLessThanOrEqual(32);
   expect(await page.evaluate(() => {
     const boxes = ['.hud-left', '.hud-clock', '.hud-actions', '.hud-minimap'].map(s => document.querySelector(s)!.getBoundingClientRect());
     return boxes.every((a, i) => boxes.every((b, j) => i === j || a.right <= b.left || b.right <= a.left
@@ -179,6 +193,7 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   await expect(shop.getByText('Wave 1 complete')).toBeVisible();
   await expectViewportFit(page, '.shop-panel');
   await expectImagesLoaded(page, '.shop-panel');
+  await expectButtonLabelsUnbroken(page);
   await expect(shop.locator('.wallet')).toBeVisible();
   const offers = shop.locator('.shop-grid:not(.upgrade-grid) .shop-card');
   await expect(offers).toHaveCount(4);
@@ -245,6 +260,13 @@ test('sells a weapon at full inventory and starts the next wave without frame sp
   const rows = shop.locator('.loadout-row');
   await expect(rows).toHaveCount(6);
   await expect(shop.getByRole('heading', { name: 'Weapons (6/6)' })).toBeVisible();
+  if (isMobile) {
+    // The narrowest phones: Buy and the other Armory labels must still fit on one line.
+    await page.setViewportSize({ width: 320, height: 700 });
+    await expectViewportFit(page, '.shop-panel');
+    await expectButtonLabelsUnbroken(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+  } else await expectButtonLabelsUnbroken(page);
   const wallet = shop.locator('.wallet strong');
   const before = Number(await wallet.textContent());
 

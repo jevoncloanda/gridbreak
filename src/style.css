@@ -369,8 +369,15 @@ button:disabled .keycap { opacity: .35; }
 .card-stats li.up { color: #86f2bd; }
 .card-stats li.down { color: #ff95a5; }
 .card-note { color: var(--soft); font-size: .85rem; }
-.buy { display: flex; align-items: center; justify-content: center; gap: .5rem; margin-top: auto; width: 100%; }
+.buy { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .2rem .5rem; margin-top: auto; width: 100%; white-space: nowrap; }
+/* Labels and prices never break mid-word; on narrow cards the price drops to its own line. */
+.button-label, .cost { flex: none; white-space: nowrap; }
+/* Keycaps sit a clear step away from the label they belong to. */
+button > .keycap { margin-inline-end: .5rem; vertical-align: .05em; }
+.buy > .keycap { margin-inline-end: 0; }
 .cost { display: inline-flex; align-items: center; gap: .3rem; font-variant-numeric: tabular-nums; }
+button > .button-label + .cost { margin-inline-start: .35rem; }
+.buy > .button-label + .cost { margin-inline-start: 0; }
 .scrap-icon { width: 1rem; height: 1rem; }
 .buy.primary .cost { padding: .05rem .4rem; border-radius: .3rem; background: #0b0f1722; }
 .is-unavailable { border-color: #2b3a52; background: #101826; box-shadow: none; }

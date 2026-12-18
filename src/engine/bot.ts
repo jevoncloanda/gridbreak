@@ -1,7 +1,6 @@
 import { createGame, direction, FIXED_DT, step, type RunSetup } from './sim';
 import { buyOffer, chooseUpgrade, leaveShop, overchargeCost, overchargeWeapon, repairHull } from './shop';
-import { WORLD } from './data/world';
-import { blocked } from './world';
+import { blocked, worldOf } from './world';
 import type { GameState, InputSnapshot, Vec } from './types';
 
 const PROBE = 46, FAR_PROBE = 140;
@@ -13,12 +12,13 @@ function steer(s: GameState, want: Vec): Vec {
   const p = s.player;
   if (!want.x && !want.y) return want;
   const base = Math.atan2(want.y, want.x);
+  const world = worldOf(s);
   let fallback: Vec | undefined;
   for (let k = 0; k < 16; k++) {
     const a = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
     const dx = Math.cos(a), dy = Math.sin(a);
-    if (blocked(p.x + dx * PROBE, p.y + dy * PROBE, p.radius + 2, true)) continue;
-    if (k <= 6 && !blocked(p.x + dx * FAR_PROBE, p.y + dy * FAR_PROBE, p.radius + 2, true)) return { x: dx, y: dy };
+    if (blocked(world, p.x + dx * PROBE, p.y + dy * PROBE, p.radius + 2, true)) continue;
+    if (k <= 6 && !blocked(world, p.x + dx * FAR_PROBE, p.y + dy * FAR_PROBE, p.radius + 2, true)) return { x: dx, y: dy };
     fallback ??= { x: dx, y: dy };
   }
   return fallback ?? want;
@@ -44,7 +44,7 @@ export function botInput(s: GameState): InputSnapshot {
     move = x * x + y * y > 220 ** 2 ? direction(x, y) : direction(-y, x);
   } else if (!dx && !dy) {
     // Drift back toward the open street around the start point; the boss comes to us.
-    const x = WORLD.start.x - p.x, y = WORLD.start.y - p.y;
+    const home = worldOf(s).start, x = home.x - p.x, y = home.y - p.y;
     move = x * x + y * y > 60 ** 2 ? direction(x, y) : { x: 0, y: 0 };
   }
   return { move: steer(s, move), dash: nearest < 34 ** 2 };

@@ -8,7 +8,7 @@ import type { GameState, ItemId, Stats, Tier, Weapon, WeaponId } from '../engine
 import { SCRAP_ICON } from '../render/assets';
 import { WEAPON_COLOR } from '../render/sprites';
 import { gunArt, WEAPON_BLURB } from './gun-art';
-import { ITEM_ICONS, WEAPON_GLYPHS } from './icons';
+import { itemIcon, WEAPON_GLYPHS } from './icons';
 
 /** Inventory slot awaiting its second "Confirm sell" press, as `index:kind:tier`. */
 let armedSell: string | null = null;
@@ -110,7 +110,7 @@ function weaponArt(kind: WeaponId, tier: Tier): HTMLElement {
 function itemArt(item: ItemId): HTMLElement {
   const art = el('div', 'card-art item-art');
   const glyph = el('span', 'item-glyph');
-  glyph.innerHTML = ITEM_ICONS[item];
+  glyph.innerHTML = itemIcon(item);
   art.append(glyph);
   return art;
 }

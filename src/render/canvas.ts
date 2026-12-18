@@ -1,31 +1,33 @@
 /// <reference lib="dom" />
 
+import type { Rect, Room, Tree } from '../engine/data/structures';
 import { WEAPONS } from '../engine/data/weapons';
-import { ALL_COVER, ALL_WALLS, WORLD, type Rect, type Room } from '../engine/data/world';
-import { ARENA } from '../engine/sim';
-import { lineBlocked } from '../engine/world';
 import type { Enemy, GameState, Vec, WeaponId } from '../engine/types';
+import { lineBlocked, worldOf } from '../engine/world';
+import { CELL, type Structure, type World } from '../engine/worldgen';
 import { CHARACTER_DIAMETER, WEAPON_POSE, type Assets, type Sprite } from './assets';
 import { PLAYER_FLASH_ID } from './effects';
+import { LruCache } from './lru';
 import {
   drawEnemyBase, drawEnemyVector, drawGem, drawMuzzle, drawPlayerBase, drawPlayerVector,
   drawProjectile, drawShadow, drawSprite, drawWarning, type Pose,
 } from './sprites';
-import { PALETTE, paintWorld } from './world-art';
+import { canopyOf, drawCanopy, PALETTE, paintWorld, type Canopy } from './world-art';
 
-/** Static art is baked into square chunks and only the visible ones are drawn. */
-const CHUNK = 512;
-/** Baked margin around the compound's bounding box: tree line, street ends, grass. */
-const BAKE_MARGIN = 200;
-const BAKE: Rect = { x0: -BAKE_MARGIN, y0: -BAKE_MARGIN, x1: WORLD.width + BAKE_MARGIN, y1: WORLD.height + BAKE_MARGIN };
-/** How far past the bounding box the camera may look, so the fence and trees stay in view. */
-const CAMERA_MARGIN = 150;
+/** Static art is baked on demand into square chunks kept in a bounded LRU cache. */
+export const CHUNK = 512;
+/** Most chunks kept at once; raised only if a huge screen needs more just to cover the view. */
+export const CHUNK_CACHE_LIMIT = 32;
+/** Visible chunks are always baked; buffer chunks one ring out are baked at most this many per frame. */
+const BUFFER_BAKES_PER_FRAME = 1;
 const PLAYER_TRACK = -1;
 const PLAYER_SCALE = 2.5 / CHARACTER_DIAMETER;
 const ENEMY_SCALE = 2.35 / CHARACTER_DIAMETER;
 const MAX_RANGE = Math.max(...Object.values(WEAPONS).map(tiers => tiers[4].range));
 /** Cool tint for rooms the player isn't in; kept light so nothing is ever hidden. */
 const ROOM_SHADE = { other: 0.2, outside: 0.14, sameBuilding: 0.12 } as const;
+/** Canopy opacity while someone stands underneath, so nobody vanishes under leaves. */
+export const CANOPY_FADE = 0.4;
 
 /** Per-frame visual feedback owned by the effects layer. */
 export interface FrameFx {
@@ -37,11 +39,10 @@ export interface FrameFx {
 
 interface Track { angle: number; x: number; y: number; phase: number; moving: number; seen: number }
 interface Chunk { x: number; y: number; canvas: HTMLCanvasElement }
-interface ShadedRoom { room: Room; building: number; alpha: number }
 
 /**
  * Zoom is the CSS-pixel size of one world unit: about 1.6x on a 1280x720 desktop,
- * scaling with the short side so phones keep enough of the compound in view.
+ * scaling with the short side so phones keep enough of the world in view.
  */
 export function cameraZoom(width: number, height: number): number {
   return Math.max(0.8, Math.min(1.7, Math.min(width, height) / 450));
@@ -53,25 +54,26 @@ export function viewExtent(width: number, height: number): { halfWidth: number; 
   return { halfWidth: width / zoom / 2, halfHeight: height / zoom / 2 };
 }
 
-function cameraOrigin(position: number, viewSize: number, arenaSize: number): number {
-  if (viewSize >= arenaSize + 2 * CAMERA_MARGIN) return (arenaSize - viewSize) / 2;
-  return Math.max(-CAMERA_MARGIN, Math.min(arenaSize + CAMERA_MARGIN - viewSize, position - viewSize / 2));
-}
-
 function wrapAngle(a: number): number {
   return a - Math.round(a / (2 * Math.PI)) * 2 * Math.PI;
 }
 
 const inside = (r: Rect, x: number, y: number) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
+const overlaps = (r: Rect, v: Rect, pad = 0) => r.x1 + pad > v.x0 && r.x0 - pad < v.x1 && r.y1 + pad > v.y0 && r.y0 - pad < v.y1;
 
 export class ArenaCanvas {
   private readonly ctx: CanvasRenderingContext2D;
   private time = 0;
   private frame = 0;
   private assets: Assets | undefined;
-  private chunks: Chunk[] = [];
-  private readonly chunkCols = Math.ceil((BAKE.x1 - BAKE.x0) / CHUNK);
-  private readonly rooms: ShadedRoom[] = WORLD.buildings.flatMap((b, building) => b.rooms.map(room => ({ room, building, alpha: ROOM_SHADE.outside })));
+  private world: World | undefined;
+  private readonly spare: HTMLCanvasElement[] = [];
+  private readonly chunks = new LruCache<number, Chunk>(CHUNK_CACHE_LIMIT, chunk => this.spare.push(chunk.canvas));
+  private bakes = 0;
+  private frameStart = 0;
+  private readonly roomAlpha = new WeakMap<Room, number>();
+  private readonly canopies = new WeakMap<Tree, Canopy>();
+  private readonly canopyAlpha = new WeakMap<Tree, number>();
   private readonly tracks = new Map<number, Track>();
   /** Reused per frame to avoid a fresh array allocation on every draw. */
   private readonly live: Enemy[] = [];
@@ -85,38 +87,17 @@ export class ArenaCanvas {
     canvas.dataset.assets = 'loading';
   }
 
-  /**
-   * Installs sprites and bakes the compound into chunks, yielding between chunks so
-   * the title screen stays responsive. Missing sprites fall back to vectors.
-   */
-  async setAssets(assets: Assets): Promise<void> {
+  /** Chunks currently baked and cached. */
+  get cachedChunks(): number { return this.chunks.size; }
+
+  /** Installs sprites; chunks are baked lazily as the camera reaches them. */
+  setAssets(assets: Assets): void {
     this.assets = assets;
-    const rows = Math.ceil((BAKE.y1 - BAKE.y0) / CHUNK);
-    const chunks: Chunk[] = [];
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < this.chunkCols; c++) {
-        const x = BAKE.x0 + c * CHUNK, y = BAKE.y0 + r * CHUNK;
-        const canvas = document.createElement('canvas');
-        canvas.width = canvas.height = CHUNK;
-        canvas.dataset.layer = 'floor';
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.translate(-x, -y);
-          ctx.beginPath();
-          ctx.rect(x, y, CHUNK, CHUNK);
-          ctx.clip();
-          paintWorld(ctx, { x0: x, y0: y, x1: x + CHUNK, y1: y + CHUNK }, assets);
-        }
-        chunks.push({ x, y, canvas });
-      }
-      await new Promise(resolve => setTimeout(resolve, 0));
-    }
-    this.chunks = chunks;
+    this.chunks.clear();
     this.warmSprites(assets);
     const { dataset } = this.canvas;
     dataset.assetsLoaded = String(assets.loaded);
     dataset.assetsFailed = String(assets.failed);
-    dataset.chunks = String(chunks.length);
     dataset.assets = 'ready';
   }
 
@@ -130,7 +111,7 @@ export class ArenaCanvas {
     try { work(ctx); } finally { ctx.beginPath(); ctx.restore(); }
   }
 
-  /** Draws every sprite, silhouette and chunk once so GPU uploads happen behind the title. */
+  /** Draws every sprite and silhouette once so GPU uploads happen behind the title. */
   private warmSprites(assets: Assets): void {
     const sprites = [...Object.values(assets.player), ...Object.values(assets.enemies), ...Object.values(assets.tiles).flat()];
     this.prewarm(ctx => {
@@ -140,7 +121,6 @@ export class ArenaCanvas {
         ctx.drawImage(sprite.image, 0, 0, 2, 2);
         if (sprite.flash) ctx.drawImage(sprite.flash, 0, 0, 2, 2);
       }
-      for (const chunk of this.chunks) ctx.drawImage(chunk.canvas, 0, 0, 2, 2);
     });
   }
 
@@ -160,35 +140,35 @@ export class ArenaCanvas {
     if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
     if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
     const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    this.frameStart = performance.now();
     this.time += step;
     this.frame++;
 
+    const world = worldOf(state);
+    if (world !== this.world) {
+      // A new run means a new map: drop every chunk baked for the old one.
+      this.world = world;
+      this.chunks.clear();
+    }
     const zoom = cameraZoom(width, height);
     const viewWidth = width / zoom, viewHeight = height / zoom;
-    const left = cameraOrigin(state.player.x, viewWidth, ARENA.width) - (fx.offset?.x ?? 0);
-    const top = cameraOrigin(state.player.y, viewHeight, ARENA.height) - (fx.offset?.y ?? 0);
+    const left = state.player.x - viewWidth / 2 - (fx.offset?.x ?? 0);
+    const top = state.player.y - viewHeight / 2 - (fx.offset?.y ?? 0);
     const scaleX = pixelWidth / width * zoom, scaleY = pixelHeight / height * zoom;
     const view: Rect = { x0: left, y0: top, x1: left + viewWidth, y1: top + viewHeight };
 
     ctx.save();
     try {
       ctx.imageSmoothingEnabled = true;
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      const covered = this.chunks.length > 0 && view.x0 >= BAKE.x0 && view.y0 >= BAKE.y0 && view.x1 <= BAKE.x1 && view.y1 <= BAKE.y1;
-      if (!covered) {
-        ctx.fillStyle = PALETTE.grass;
-        ctx.fillRect(0, 0, pixelWidth, pixelHeight);
-      }
       ctx.setTransform(scaleX, 0, 0, scaleY, -left * scaleX, -top * scaleY);
-      this.drawWorld(view);
-      // Nothing dynamic may paint past the baked area.
+      this.drawChunks(world, view);
       ctx.beginPath();
-      ctx.rect(BAKE.x0, BAKE.y0, BAKE.x1 - BAKE.x0, BAKE.y1 - BAKE.y0);
-      ctx.clip();
-      this.shadeRooms(state, view, step);
+      const nearby = this.structuresNear(world, view);
+      this.shadeRooms(state, nearby, view, step);
       ctx.beginPath();
       underlay?.(ctx, view);
-      this.drawEntities(state, step, fx);
+      this.drawEntities(state, step, fx, world);
+      this.drawCanopies(state, world, view, step);
       ctx.beginPath();
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
@@ -198,52 +178,127 @@ export class ArenaCanvas {
       ctx.beginPath();
       ctx.restore();
     }
+    const { dataset } = canvas;
+    const cached = String(this.chunks.size), baked = String(this.bakes);
+    if (dataset.chunks !== cached) dataset.chunks = cached;
+    if (dataset.chunkBakes !== baked) dataset.chunkBakes = baked;
   }
 
-  /** Blits only the chunks that intersect the view; falls back to flat shapes before baking. */
-  private drawWorld(view: Rect): void {
-    const { ctx, chunks } = this;
-    if (chunks.length) {
-      const c0 = Math.max(0, Math.floor((view.x0 - BAKE.x0) / CHUNK)), c1 = Math.min(this.chunkCols - 1, Math.floor((view.x1 - BAKE.x0) / CHUNK));
-      const rows = chunks.length / this.chunkCols;
-      const r0 = Math.max(0, Math.floor((view.y0 - BAKE.y0) / CHUNK)), r1 = Math.min(rows - 1, Math.floor((view.y1 - BAKE.y0) / CHUNK));
-      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
-        const chunk = chunks[r * this.chunkCols + c];
-        // Draw a hair larger than the chunk so seams never show at fractional zoom.
-        ctx.drawImage(chunk.canvas, chunk.x, chunk.y, CHUNK + 0.5, CHUNK + 0.5);
-      }
-      return;
+  /**
+   * Blits the visible chunks, baking any that are missing now. Chunks in a one-chunk
+   * ring around the view are baked ahead at a small per-frame budget, so walking into
+   * new ground rarely has to bake on the frame it appears.
+   */
+  private drawChunks(world: World, view: Rect): void {
+    const { ctx } = this;
+    const c0 = Math.floor(view.x0 / CHUNK), c1 = Math.floor(view.x1 / CHUNK);
+    const r0 = Math.floor(view.y0 / CHUNK), r1 = Math.floor(view.y1 / CHUNK);
+    const visible = (c1 - c0 + 1) * (r1 - r0 + 1);
+    // Never let the cache be smaller than what one screen needs.
+    if (this.chunks.capacity < visible) this.chunks.resize(visible);
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+      const chunk = this.chunk(world, c, r, true)!;
+      // Draw a hair larger than the chunk so seams never show at fractional zoom.
+      ctx.drawImage(chunk.canvas, chunk.x, chunk.y, CHUNK + 0.5, CHUNK + 0.5);
     }
-    ctx.fillStyle = PALETTE.grass;
-    ctx.fillRect(view.x0, view.y0, view.x1 - view.x0, view.y1 - view.y0);
-    ctx.fillStyle = PALETTE.concrete;
-    for (const b of WORLD.buildings) ctx.fillRect(b.bounds.x0, b.bounds.y0, b.bounds.x1 - b.bounds.x0, b.bounds.y1 - b.bounds.y0);
-    ctx.fillStyle = '#8a7b66';
-    for (const c of ALL_COVER) for (const r of c.rects) ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
-    ctx.fillStyle = PALETTE.wallSide;
-    for (const w of ALL_WALLS) ctx.fillRect(w.x0, w.y0, w.x1 - w.x0, w.y1 - w.y0);
+    if (!this.assets || this.chunks.capacity - visible < 1) return;
+    // Bake ahead only while this frame still has headroom, so walking stays smooth.
+    if (performance.now() - this.frameStart > 4) return;
+    let budget = BUFFER_BAKES_PER_FRAME;
+    for (let r = r0 - 1; r <= r1 + 1 && budget > 0; r++) for (let c = c0 - 1; c <= c1 + 1 && budget > 0; c++) {
+      if (r >= r0 && r <= r1 && c >= c0 && c <= c1) continue;
+      if (this.chunks.peek(key(c, r))) continue;
+      this.chunk(world, c, r, true);
+      budget--;
+    }
+  }
+
+  private chunk(world: World, c: number, r: number, bake: boolean): Chunk | undefined {
+    const k = key(c, r);
+    const hit = this.chunks.get(k);
+    if (hit || !bake) return hit;
+    const canvas = this.spare.pop() ?? document.createElement('canvas');
+    canvas.width = canvas.height = CHUNK;
+    canvas.dataset.layer = 'floor';
+    const x = c * CHUNK, y = r * CHUNK;
+    const g = canvas.getContext('2d');
+    if (g) {
+      g.setTransform(1, 0, 0, 1, -x, -y);
+      g.save();
+      g.beginPath();
+      g.rect(x, y, CHUNK, CHUNK);
+      g.clip();
+      paintWorld(g, { x0: x, y0: y, x1: x + CHUNK, y1: y + CHUNK }, world, this.assets);
+      g.restore();
+    }
+    this.bakes++;
+    const chunk = { x, y, canvas };
+    this.chunks.set(k, chunk);
+    return chunk;
+  }
+
+  private structuresNear(world: World, view: Rect): Structure[] {
+    const out: Structure[] = [];
+    for (let cy = Math.floor(view.y0 / CELL); cy <= Math.floor(view.y1 / CELL); cy++) {
+      for (let cx = Math.floor(view.x0 / CELL); cx <= Math.floor(view.x1 / CELL); cx++) {
+        for (const s of world.cell(cx, cy).structures) if (overlaps(s.bounds, view)) out.push(s);
+      }
+    }
+    return out;
   }
 
   /**
    * Rooms the player isn't in get a light cool tint, eased so walking through a door
    * fades it. One translucent fill per visible room; never dark enough to hide anyone.
    */
-  private shadeRooms(state: GameState, view: Rect, dt: number): void {
+  private shadeRooms(state: GameState, structures: readonly Structure[], view: Rect, dt: number): void {
     const { ctx } = this;
     const { x, y } = state.player;
-    const here = this.rooms.find(r => inside(r.room.rect, x, y));
+    let here: Room | undefined, home: Structure | undefined;
+    for (const s of structures) for (const r of s.rooms) if (inside(r.rect, x, y)) { here = r; home = s; }
     const ease = dt > 0 ? Math.min(1, dt * 6) : 0;
-    for (const r of this.rooms) {
-      const target = !here ? ROOM_SHADE.outside : r === here ? 0 : r.building === here.building ? ROOM_SHADE.sameBuilding : ROOM_SHADE.other;
-      r.alpha += (target - r.alpha) * ease;
-      const rr = r.room.rect;
-      if (r.alpha < 0.01 || rr.x1 < view.x0 || rr.x0 > view.x1 || rr.y1 < view.y0 || rr.y0 > view.y1) continue;
-      ctx.fillStyle = `rgba(44, 58, 84, ${r.alpha.toFixed(3)})`;
+    for (const s of structures) for (const room of s.rooms) {
+      const target = !here ? ROOM_SHADE.outside : room === here ? 0 : s === home ? ROOM_SHADE.sameBuilding : ROOM_SHADE.other;
+      let alpha = this.roomAlpha.get(room) ?? target;
+      alpha += (target - alpha) * ease;
+      this.roomAlpha.set(room, alpha);
+      const rr = room.rect;
+      if (alpha < 0.01 || !overlaps(rr, view)) continue;
+      ctx.fillStyle = `rgba(44, 58, 84, ${alpha.toFixed(3)})`;
       ctx.fillRect(rr.x0, rr.y0, rr.x1 - rr.x0, rr.y1 - rr.y0);
     }
   }
 
-  private drawEntities(state: GameState, dt: number, fx: FrameFx): void {
+  /**
+   * Tree canopies sit above everyone. A canopy over the player or a live enemy eases to
+   * CANOPY_FADE so silhouettes never vanish under the leaves.
+   */
+  private drawCanopies(state: GameState, world: World, view: Rect, dt: number): void {
+    const { ctx } = this;
+    const ease = dt > 0 ? Math.min(1, dt * 8) : 1;
+    for (let cy = Math.floor((view.y0 - 80) / CELL); cy <= Math.floor((view.y1 + 80) / CELL); cy++) {
+      for (let cx = Math.floor((view.x0 - 80) / CELL); cx <= Math.floor((view.x1 + 80) / CELL); cx++) {
+        for (const t of world.cell(cx, cy).trees) {
+          if (t.x + t.radius < view.x0 || t.x - t.radius > view.x1 || t.y + t.radius < view.y0 || t.y - t.radius > view.y1) continue;
+          const reach = (t.radius + 14) ** 2;
+          let under = (state.player.x - t.x) ** 2 + (state.player.y - t.y) ** 2 < reach;
+          for (let i = 0; !under && i < this.live.length; i++) {
+            const e = this.live[i];
+            under = (e.x - t.x) ** 2 + (e.y - t.y) ** 2 < (t.radius + e.radius) ** 2;
+          }
+          const target = under ? CANOPY_FADE : 1;
+          let alpha = this.canopyAlpha.get(t) ?? target;
+          alpha += (target - alpha) * ease;
+          this.canopyAlpha.set(t, alpha);
+          let canopy = this.canopies.get(t);
+          if (!canopy) this.canopies.set(t, canopy = canopyOf(t));
+          drawCanopy(ctx, canopy, alpha);
+        }
+      }
+    }
+  }
+
+  private drawEntities(state: GameState, dt: number, fx: FrameFx, world: World): void {
     const { ctx, time, assets } = this;
     const { player } = state;
     const flash = fx.flash;
@@ -275,7 +330,7 @@ export class ArenaCanvas {
         enemy.kind === 'brute' || enemy.kind === 'apex' ? 0.035 : 0.06);
     }
 
-    const aim = this.aim(player, live);
+    const aim = this.aim(world, player, live);
     const track = this.track(PLAYER_TRACK, player.x, player.y, aim, dt);
     const flashing = flash?.has(PLAYER_FLASH_ID) ?? false;
     const primary = player.weapons[0]?.kind ?? 'pulse';
@@ -303,12 +358,12 @@ export class ArenaCanvas {
   }
 
   /** Faces the nearest enemy any weapon could reach with a clear line, like the engine's auto-aim; otherwise the move heading. */
-  private aim(player: GameState['player'], live: readonly Enemy[]): number {
+  private aim(world: World, player: GameState['player'], live: readonly Enemy[]): number {
     const range = player.weapons.reduce((best, w) => Math.max(best, WEAPONS[w.kind][w.tier].range), 0) || MAX_RANGE;
     let best: Enemy | undefined, limit = range * range;
     for (const enemy of live) {
       const d = (enemy.x - player.x) ** 2 + (enemy.y - player.y) ** 2;
-      if (d < limit && !lineBlocked(player.x, player.y, enemy.x, enemy.y)) { limit = d; best = enemy; }
+      if (d < limit && !lineBlocked(world, player.x, player.y, enemy.x, enemy.y)) { limit = d; best = enemy; }
     }
     return best ? Math.atan2(best.y - player.y, best.x - player.x) : Math.atan2(player.heading.y, player.heading.x);
   }
@@ -340,3 +395,10 @@ export class ArenaCanvas {
     this.pose.kick = kick;
   }
 }
+
+/** Packs signed chunk coordinates into one numeric cache key. */
+function key(c: number, r: number): number {
+  return (c + 0x8000) * 0x10000 + (r + 0x8000);
+}
+
+export { PALETTE };
