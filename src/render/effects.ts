@@ -96,7 +96,7 @@ export class Effects {
           this.burst(event.x, event.y, COLORS.pulse, 12, 80, -event.heading.x * 145, -event.heading.y * 145);
           break;
         case 'hurt':
-          this.impact(shake, 6, 0.15, 0.045);
+          if (event.damage >= 1) this.impact(shake, 6, 0.15, 0.025);
           break;
         case 'fire':
           if (event.weapon === 'coil') {

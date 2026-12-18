@@ -121,3 +121,5 @@ button.primary:not(:disabled):hover { background: #b2ecff; }
   .hud-actions { margin-inline-start: 0; }
   .shop-panel .primary { margin-inline-start: 0; }
 }
+
+.hud-boss { width: min(28rem, 100%); margin: .5rem auto 0; }

@@ -77,6 +77,13 @@ export function openShop(state: GameState): void {
   state.phase = 'shop';
 }
 
+export function rerollUpgrades(state: GameState): boolean {
+  if (state.phase !== 'shop' || state.shop.pendingLevels <= 0 || state.player.scrap < 3) return false;
+  state.player.scrap -= 3;
+  rollPicks(state);
+  return true;
+}
+
 export function chooseUpgrade(state: GameState, index: number): boolean {
   const { shop } = state;
   if (state.phase !== 'shop' || shop.pendingLevels <= 0 || !Number.isInteger(index)) return false;

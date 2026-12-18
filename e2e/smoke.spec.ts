@@ -1,0 +1,156 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const runURL = '/?testWaveDuration=3';
+const saveKey = 'gridbreak_save_v1';
+
+declare global {
+  interface Window { __drawnPlayerX?: number }
+}
+
+// Observe the actual player outline draw in arena coordinates. Using screen pixels
+// alone would miss movement while the camera tracks the player. No image capture.
+async function observePlayer(page: Page) {
+  await page.addInitScript(() => {
+    const proto = CanvasRenderingContext2D.prototype;
+    const fillRect = proto.fillRect;
+    const stroke = proto.stroke;
+    const arenaTransforms = new WeakMap<CanvasRenderingContext2D, DOMMatrix>();
+    proto.fillRect = function (x, y, width, height) {
+      if (this.canvas.id === 'arena' && this.fillStyle === '#101726') {
+        arenaTransforms.set(this, this.getTransform());
+      }
+      return fillRect.call(this, x, y, width, height);
+    };
+    proto.stroke = function (path?: Path2D) {
+      const arena = arenaTransforms.get(this);
+      if (arena && this.strokeStyle === '#73eaff') {
+        window.__drawnPlayerX = arena.inverse().multiply(this.getTransform()).e;
+      }
+      if (path === undefined) Reflect.apply(stroke, this, []);
+      else stroke.call(this, path);
+    };
+  });
+}
+
+const drawnX = (page: Page) => page.evaluate(() => window.__drawnPlayerX ?? NaN);
+
+async function expectViewportFit(page: Page, selector: string) {
+  await expect.poll(() => page.locator(selector).evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    const viewport = document.documentElement;
+    return bounds.left >= -1 && bounds.right <= viewport.clientWidth + 1
+      && viewport.scrollWidth <= viewport.clientWidth + 1;
+  })).toBe(true);
+}
+
+const errors = new WeakMap<Page, string[]>();
+
+test.beforeEach(async ({ page }) => {
+  const messages: string[] = [];
+  errors.set(page, messages);
+  page.on('console', message => {
+    if (message.type() === 'error') messages.push(`console.error: ${message.text()}`);
+  });
+  page.on('pageerror', error => messages.push(`pageerror: ${error.message}`));
+  await observePlayer(page);
+  await page.goto(runURL);
+});
+
+test.afterEach(({ page }) => {
+  expect(errors.get(page), 'Browser console and uncaught page errors').toEqual([]);
+});
+
+test('play, move and dash, visit the shop, and retain the record', async ({ page, context, isMobile }) => {
+  const title = page.getByRole('dialog', { name: 'GRIDBREAK' });
+  await expect(title).toBeVisible();
+  await expectViewportFit(page, '.menu-title');
+  const mute = title.getByRole('button', { name: 'Mute audio' });
+  await expect(mute).toHaveAttribute('aria-pressed', 'false');
+  if (isMobile) {
+    await mute.tap();
+    await title.getByRole('button', { name: 'Play' }).tap();
+  } else {
+    await mute.click();
+    await title.getByRole('button', { name: 'Play' }).click();
+  }
+  const canvas = page.locator('#arena');
+  const wave = page.locator('[data-hud="wave"]');
+  const dash = page.getByRole('progressbar', { name: 'Dash' });
+  await expect(wave).toHaveText('Wave 1');
+  await expect(canvas).toBeVisible();
+  await expectViewportFit(page, '#arena');
+  await expect.poll(async () => Number.isFinite(await drawnX(page))).toBe(true);
+  const startX = await drawnX(page);
+  const movedRight = () => expect.poll(() => drawnX(page), { timeout: 2_000 }).toBeGreaterThan(startX + 24);
+
+  if (isMobile) {
+    const zone = page.locator('.stick-zone');
+    await expect(zone).toBeVisible();
+    const bounds = await zone.boundingBox();
+    if (!bounds) throw new Error('Touch movement zone has no bounds');
+    const x = Math.round(bounds.x + bounds.width * 0.25);
+    const y = Math.round(bounds.y + bounds.height * 0.55);
+    const cdp = await context.newCDPSession(page);
+    try {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 60, y }] });
+      await expect(page.locator('.stick-base')).toBeVisible();
+      await movedRight();
+    } finally {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach();
+    }
+    await expect(page.locator('.stick-base')).toBeHidden();
+    await page.getByRole('button', { name: 'Dash', exact: true }).tap();
+  } else {
+    await expect(page.locator('#touch')).toBeHidden();
+    await page.keyboard.down('d');
+    try { await movedRight(); } finally { await page.keyboard.up('d'); }
+    await page.keyboard.press('Shift');
+  }
+  await expect.poll(() => dash.evaluate((meter: HTMLProgressElement) => meter.value / meter.max),
+    { timeout: 2_000 }).toBeLessThan(0.8);
+
+  if (isMobile) await page.getByRole('button', { name: 'Pause' }).tap();
+  else await page.keyboard.press('Escape');
+  const pause = page.getByRole('dialog', { name: 'Paused' });
+  await expect(pause).toBeVisible();
+  await expectViewportFit(page, '.menu-pause');
+  const pausedTime = await page.locator('[data-hud=time]').textContent();
+  const pausedX = await drawnX(page);
+  await page.waitForTimeout(1100); // Countdown displays whole seconds.
+  await expect(page.locator('[data-hud=time]')).toHaveText(pausedTime!);
+  expect(await drawnX(page)).toBeCloseTo(pausedX);
+  if (isMobile) await pause.getByRole('button', { name: 'Resume' }).tap();
+  else await page.keyboard.press('Escape');
+  await expect(pause).toBeHidden();
+
+  const shop = page.getByRole('dialog', { name: 'Supply Depot' });
+  await expect(shop).toBeVisible({ timeout: 8_000 });
+  await expect(shop.getByText('Wave 1 complete')).toBeVisible();
+  await expectViewportFit(page, '.shop-panel');
+  const offers = shop.locator('.shop-grid:not(.upgrade-grid) .shop-card');
+  await expect(offers).toHaveCount(4);
+  const offerNames = await offers.getByRole('heading').allTextContents();
+  await shop.getByRole('button', { name: 'Lock offers' }).click();
+  await expect(shop.getByRole('button', { name: /^Reroll ·/ })).toBeDisabled();
+  await expect(offers.getByRole('heading')).toHaveText(offerNames);
+  await shop.getByRole('button', { name: 'Unlock offers' }).click();
+  await expect(shop.getByRole('button', { name: 'Lock offers' })).toBeVisible();
+
+  const next = shop.getByRole('button', { name: 'Start Wave 2' });
+  while (await next.isDisabled()) {
+    await shop.getByRole('button', { name: /: Choose$/ }).first().click();
+  }
+  await next.click();
+  await expect(shop).toBeHidden();
+  await expect(wave).toHaveText('Wave 2');
+
+  const record = await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? 'null'), saveKey);
+  expect(record).toMatchObject({ bestWave: 1, muted: true });
+  expect(record.highScore).toBeGreaterThan(0);
+  await page.reload();
+  await expect(title).toBeVisible();
+  await expect(mute).toHaveAttribute('aria-pressed', 'true');
+  await expect(title.locator('.run-summary dd')).toHaveText([String(record.highScore), '1']);
+});

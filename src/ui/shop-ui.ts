@@ -1,6 +1,6 @@
 import { ITEMS } from '../engine/data/items';
 import { WEAPONS } from '../engine/data/weapons';
-import { buyOffer, canBuyOffer, chooseUpgrade, leaveShop, rerollCost, rerollShop, toggleLock, WEAPON_LIMIT } from '../engine/shop';
+import { buyOffer, canBuyOffer, chooseUpgrade, leaveShop, rerollCost, rerollShop, rerollUpgrades, toggleLock, WEAPON_LIMIT } from '../engine/shop';
 import type { GameState, ItemId, Stats } from '../engine/types';
 
 const statLabels: Record<keyof Stats, string> = {
@@ -52,6 +52,7 @@ export function showShop(root: HTMLElement, state: GameState, refresh: () => voi
   if (shop.pendingLevels > 0) {
     const picks = group(`Choose an upgrade (${shop.pendingLevels} remaining)`, 'shop-grid upgrade-grid');
     shop.picks.forEach((item, index) => picks.append(card(ITEMS[item].name, itemDetails(item), 'Choose', act(() => chooseUpgrade(state, index)))));
+    panel.append(makeButton("Reroll upgrades · 3 Scrap", act(() => rerollUpgrades(state)), player.scrap < 3));
   }
   const offers = group('Offers', 'shop-grid');
   shop.slots.forEach((offer, index) => {

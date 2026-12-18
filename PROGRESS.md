@@ -18,3 +18,7 @@ Original engine scope: The supplied SPEC.md ends at the architecture tree; gamep
 - Phase 3: DPR canvas, responsive overlays, keyboard and touch, local saves, and fixed-step browser loop. Typecheck, 18 Vitest tests, and production build passed.
 
 - Phase 4: opt-in per-tick combat events, pooled effects, screen shake and hit-stop, and gesture-unlocked procedural audio. Typecheck, 18 Vitest tests, and production build passed.
+
+- Phase 5: Apex health meter, upgrade rerolls, and desktop (1280×720) and touch (390×844) Chromium smoke tests against the production build. Both passed, with no console or uncaught page errors and no screenshots. Vitest: 18 passed.
+
+Run locally with `npm install` and `npm run dev`. For browser tests, install Chromium with `npx playwright install chromium`, then run `npm run test:e2e`. Deploy `dist/` from `npm run build`.

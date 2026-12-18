@@ -1,4 +1,5 @@
 import { CAMPAIGN_WAVES, waveDefinition } from '../engine/data/waves';
+import { ENEMIES } from '../engine/data/enemies';
 import { DASH_COOLDOWN } from '../engine/sim';
 import type { GameState } from '../engine/types';
 
@@ -11,6 +12,8 @@ export class Hud {
   private readonly time: HTMLElement;
   private readonly scrap: HTMLElement;
   private readonly muteButton: HTMLButtonElement;
+  private readonly bossRoot: HTMLElement;
+  private readonly boss: (value: number, max: number, label: string) => void;
   private readonly hp: (value: number, max: number, label: string) => void;
   private readonly xp: (value: number, max: number, label: string) => void;
   private readonly dash: (value: number, max: number, label: string) => void;
@@ -33,6 +36,10 @@ export class Hud {
     this.hp = this.meter(meters, 'Hull');
     this.xp = this.meter(meters, 'XP');
     this.dash = this.meter(meters, 'Dash');
+    this.bossRoot = document.createElement('div');
+    this.bossRoot.className = 'hud-boss';
+    root.append(this.bossRoot);
+    this.boss = this.meter(this.bossRoot, 'Apex Core');
   }
 
   update(state: GameState, muted: boolean): void {
@@ -42,6 +49,12 @@ export class Hud {
     text(this.wave, `Wave ${wave}`);
     text(this.time, `${overtime ? 'Overtime ' : ''}${Math.max(0, Math.ceil(duration + (overtime ? 25 : 0) - state.time))}s`);
     text(this.scrap, `${player.scrap} Scrap`);
+    const apex = state.enemies.find(enemy => enemy.kind === 'apex');
+    this.bossRoot.hidden = !apex;
+    if (apex) {
+      const max = ENEMIES.apex.hp * waveDefinition(wave).hpScale;
+      this.boss(apex.hp, max, `${Math.ceil(apex.hp)} / ${Math.ceil(max)}`);
+    }
     this.hp(player.hp, player.stats.maxHp, `${Math.max(0, Math.ceil(player.hp))} / ${player.stats.maxHp}`);
     const xpMax = 8 + 5 * player.level;
     this.xp(player.xp, xpMax, `Lv ${player.level} · ${player.xp} / ${xpMax}`);
