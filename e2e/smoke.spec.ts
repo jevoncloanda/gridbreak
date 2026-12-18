@@ -387,3 +387,12 @@ test('expanded 8/8 weapon slots and relic badges fit Armory without vertical scr
   await expect(shop.locator('.relic-chip').first()).toBeVisible();
   await expectZeroVerticalScroll(page);
 });
+
+test('PWA manifest and app icons resolve cleanly without 404s', async ({ request }) => {
+  for (const asset of ['./manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png']) {
+    const res = await request.get(asset);
+    expect(res.status(), `${asset} should return HTTP 200`).toBe(200);
+    expect((await res.body()).byteLength).toBeGreaterThan(200);
+  }
+});
+

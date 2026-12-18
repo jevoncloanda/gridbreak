@@ -1,13 +1,35 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <title>GRIDBREAK</title>
-  <!-- Full-bleed background so the icon is safe as a maskable icon; artwork stays inside the central 80%. -->
-  <rect width="512" height="512" fill="#0b0f17"/>
-  <g stroke="#233047" stroke-width="6">
-    <path d="M96 0v512M176 0v512M256 0v512M336 0v512M416 0v512M0 96h512M0 176h512M0 256h512M0 336h512M0 416h512"/>
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#262c33"/>
+      <stop offset="100%" stop-color="#15181c"/>
+    </radialGradient>
+    <radialGradient id="dotGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ff6b6b" stop-opacity="0.9"/>
+      <stop offset="55%" stop-color="#ef4444" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#ef4444" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <!-- Full-bleed matte gunmetal badge for maskable Android crops; artwork inside central 76% safe zone. -->
+  <rect width="512" height="512" fill="#1b1f24"/>
+  <rect x="28" y="28" width="456" height="456" rx="88" fill="url(#bg)" stroke="#3d454e" stroke-width="10"/>
+  <!-- Cutaway compound corner wall framing (olive accent + matte concrete brackets). -->
+  <g fill="none" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M116 184V116h68M396 184V116h-68M116 328v68h68M396 328v68h-68" stroke="#7d8a4e" stroke-width="26"/>
+    <path d="M116 184V116h68M396 184V116h-68M116 328v68h68M396 328v68h-68" stroke="#cfc8b8" stroke-width="10"/>
   </g>
-  <rect x="108" y="108" width="296" height="296" rx="18" fill="none" stroke="#63afc7" stroke-width="10"/>
-  <path d="M176 336 336 176" stroke="#ffc23d" stroke-width="22" stroke-linecap="round"/>
-  <path d="M216 176h-40v40M296 336h40v-40" fill="none" stroke="#ff5470" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="256" cy="256" r="58" fill="#0b0f17" stroke="#73eaff" stroke-width="14"/>
-  <path d="M256 228 284 268h-56z" fill="#d9faff"/>
+  <!-- Tactical amber breach reticle ring and bold crosshair ticks. -->
+  <circle cx="256" cy="256" r="108" fill="none" stroke="#f59e0b" stroke-width="20" stroke-dasharray="116 54" stroke-dashoffset="27"/>
+  <circle cx="256" cy="256" r="72" fill="#14181d" stroke="#7d8a4e" stroke-width="8"/>
+  <g stroke="#fbbf24" stroke-width="22" stroke-linecap="round">
+    <line x1="256" y1="84" x2="256" y2="162"/>
+    <line x1="256" y1="350" x2="256" y2="428"/>
+    <line x1="84" y1="256" x2="162" y2="256"/>
+    <line x1="350" y1="256" x2="428" y2="256"/>
+  </g>
+  <!-- Glowing red center optic emitter dot. -->
+  <circle cx="256" cy="256" r="54" fill="url(#dotGlow)"/>
+  <circle cx="256" cy="256" r="24" fill="#ef4444" stroke="#7f1d1d" stroke-width="4"/>
+  <circle cx="250" cy="250" r="8" fill="#fecaca"/>
 </svg>

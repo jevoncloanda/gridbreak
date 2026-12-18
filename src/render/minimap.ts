@@ -61,11 +61,22 @@ export class Minimap {
       ctx.arc(item.x, item.y, r, 0, Math.PI * 2);
       ctx.fill();
     }
+    if (state.objective && !state.objective.completed) {
+      const obj = state.objective;
+      const hvt = obj.kind === 'hvt' ? state.enemies.find(e => e.id === obj.targetId && e.hp > 0) : undefined;
+      const ox = hvt ? hvt.x : obj.x, oy = hvt ? hvt.y : obj.y;
+      const r = 5.2 * dpr / scale;
+      ctx.fillStyle = obj.kind === 'hvt' ? '#facc15' : '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(ox, oy - r); ctx.lineTo(ox + r, oy); ctx.lineTo(ox, oy + r); ctx.lineTo(ox - r, oy);
+      ctx.closePath();
+      ctx.fill();
+    }
     for (const e of state.enemies) {
       if (e.hp <= 0) continue;
       const boss = e.kind === 'apex';
-      ctx.fillStyle = e.spawnTime > 0 ? 'rgba(226, 85, 63, 0.45)' : boss ? '#ffb13d' : '#e2553f';
-      const r = (boss ? 5 : 2.6) * dpr / scale;
+      ctx.fillStyle = e.spawnTime > 0 ? 'rgba(226, 85, 63, 0.45)' : boss ? '#ffb13d' : e.isHvt ? '#facc15' : '#e2553f';
+      const r = (boss ? 5 : e.isHvt ? 4.2 : 2.6) * dpr / scale;
       ctx.fillRect(e.x - r, e.y - r, r * 2, r * 2);
     }
     const r = 4.5 * dpr / scale, a = Math.atan2(p.heading.y, p.heading.x);

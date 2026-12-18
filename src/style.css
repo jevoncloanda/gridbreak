@@ -230,6 +230,36 @@ button.choose:focus-visible { outline-color: #6ee7b7; }
   pointer-events: none;
   z-index: 1;
 }
+.hud-twist {
+  margin: 0;
+  padding: .2rem .5rem;
+  border: 1px solid #d97706;
+  border-radius: .45rem;
+  background: rgba(34, 24, 12, .88);
+  color: #fcd34d;
+  font-size: .7rem;
+  font-weight: 850;
+  letter-spacing: .08em;
+  white-space: nowrap;
+}
+.hud-banner {
+  position: fixed;
+  top: calc(max(.5rem, env(safe-area-inset-top)) + 3.6rem);
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: .24rem .8rem;
+  border: 1px solid #d97706;
+  border-radius: 999px;
+  background: rgba(20, 22, 26, .9);
+  color: #fde68a;
+  font-size: .72rem;
+  font-weight: 800;
+  letter-spacing: .08em;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 1;
+}
 .hud-clock {
   grid-area: clock;
   display: grid;

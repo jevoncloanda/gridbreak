@@ -1,3 +1,4 @@
+import { SHIELDER_FRONT_MULT } from './data/enemies';
 import { relicBonus } from './data/relics';
 import { WEAPONS } from './data/weapons';
 import { blocked, lineBlocked, worldOf } from './world';
@@ -32,10 +33,30 @@ interface CombatProjectile extends Projectile { knockback?: number; crit?: boole
 
 function active(e: Enemy): boolean { return e.hp > 0 && e.spawnTime <= 0; }
 
-function hit(state: GameState, e: Enemy, damage: number, crit: boolean, slow: number, knockback: number, dx: number, dy: number): void {
-  const elite = e.kind === 'apex' || e.kind === 'brute' || e.kind === 'charger' || e.kind === 'splitter';
+function hit(
+  state: GameState, e: Enemy, damage: number, crit: boolean, slow: number, knockback: number,
+  dx: number, dy: number, bypassShield = false,
+): void {
+  const elite = e.kind === 'apex' || e.kind === 'brute' || e.kind === 'charger' || e.kind === 'splitter'
+    || e.kind === 'shielder' || e.kind === 'suppressor' || Boolean(e.eliteTrait) || Boolean(e.isHvt);
   const apBonus = elite ? (relicBonus(state.player.relics, 'ap_ammo')?.eliteDamage ?? 0) : 0;
-  const finalDamage = apBonus > 0 ? damage * (1 + apBonus) : damage;
+  let finalDamage = apBonus > 0 ? damage * (1 + apBonus) : damage;
+
+  // Riot Shielder: directional frontal ballistic shield reduces frontal projectile hits by ~72%.
+  if (e.kind === 'shielder' && !bypassShield) {
+    const px = state.player.x - e.x, py = state.player.y - e.y;
+    const pLen = Math.hypot(px, py);
+    const sLen = Math.hypot(dx, dy);
+    if (pLen > 1e-3 && sLen > 1e-3) {
+      // Shot vector is (dx, dy) toward enemy; incoming direction from enemy toward shooter is (-dx, -dy).
+      const dot = ((-dx * px) + (-dy * py)) / (sLen * pLen);
+      if (dot > 0.35) {
+        finalDamage *= SHIELDER_FRONT_MULT;
+        state.events?.push({ type: 'impact', x: e.x + (px / pLen) * e.radius, y: e.y + (py / pLen) * e.radius, hostile: false });
+      }
+    }
+  }
+
   state.events?.push({ type: 'hit', id: e.id, x: e.x, y: e.y, damage: finalDamage, crit });
   e.hp -= finalDamage;
   e.slow = Math.max(slow, e.slow);
@@ -219,6 +240,14 @@ function hitBarrel(state: GameState, shot: CombatProjectile, dx: number, dy: num
   return false;
 }
 
+export function damageBarrelsInRadius(state: GameState, x: number, y: number, radius: number, damage = 30): void {
+  const r2 = radius * radius;
+  for (const b of state.barrels) {
+    if (b.exploded || b.hp <= 0) continue;
+    if ((b.x - x) ** 2 + (b.y - y) ** 2 <= r2) damageBarrel(state, b, damage);
+  }
+}
+
 function tickBarrels(state: GameState, dt: number): void {
   if (!state.barrels.length) return;
   let kept = 0;
@@ -234,7 +263,7 @@ function tickBarrels(state: GameState, dt: number): void {
           if (!active(e)) continue;
           const dx = e.x - b.x, dy = e.y - b.y;
           if (dx * dx + dy * dy <= (BARREL_BLAST_RADIUS + e.radius) ** 2) {
-            hit(state, e, blastDamage, false, 0, 220, dx, dy);
+            hit(state, e, blastDamage, false, 0, 220, dx, dy, true);
           }
         }
         // Chain-detonate nearby barrels after a short fuse.

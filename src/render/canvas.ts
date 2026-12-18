@@ -9,8 +9,8 @@ import { CHARACTER_DIAMETER, WEAPON_POSE, type Assets } from './assets';
 import { PLAYER_FLASH_ID } from './effects';
 import { LruCache } from './lru';
 import {
-  drawBarrel, drawEnemyBase, drawEnemyVector, drawGem, drawHazard, drawPickup, drawPlayerBase, drawPlayerGear, drawPlayerLoadout,
-  drawPlayerVector, drawProjectile, drawShadow, drawSprite, drawWarning, type Pose,
+  drawBarrel, drawEnemyBase, drawEnemyGear, drawEnemyVector, drawGem, drawHazard, drawObjective, drawPickup,
+  drawPlayerBase, drawPlayerGear, drawPlayerLoadout, drawPlayerVector, drawProjectile, drawShadow, drawSprite, drawWarning, type Pose,
 } from './sprites';
 import { canopyOf, drawCanopy, PALETTE, paintWorld, type Canopy } from './world-art';
 
@@ -172,6 +172,10 @@ export class ArenaCanvas {
       underlay?.(ctx, view);
       this.drawEntities(state, step, fx, world);
       this.drawCanopies(state, world, view, step);
+      if (state.waveModifier === 'dusk') {
+        ctx.fillStyle = 'rgba(14, 22, 42, 0.24)';
+        ctx.fillRect(view.x0, view.y0, view.x1 - view.x0, view.y1 - view.y0);
+      }
       ctx.beginPath();
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
@@ -313,6 +317,7 @@ export class ArenaCanvas {
       if (enemy.spawnTime <= 0) live.push(enemy);
     }
     for (const hazard of state.hazards) drawHazard(ctx, hazard, time);
+    if (state.objective) drawObjective(ctx, state.objective, time);
     for (const enemy of live) drawEnemyBase(ctx, enemy, time);
     drawPlayerBase(ctx, player, time);
     for (const enemy of live) drawShadow(ctx, enemy.x, enemy.y, enemy.radius);
@@ -323,17 +328,20 @@ export class ArenaCanvas {
     for (const barrel of state.barrels) drawBarrel(ctx, barrel, time);
 
     for (const enemy of live) {
-      const charging = enemy.kind === 'charger' && (enemy.chargeTell > 0 || enemy.chargeTime > 0);
+      const charging = (enemy.kind === 'charger' || enemy.kind === 'apex') && (enemy.chargeTell > 0 || enemy.chargeTime > 0);
       const target = charging
         ? Math.atan2(enemy.chargeHeading.y, enemy.chargeHeading.x)
         : Math.atan2(player.y - enemy.y, player.x - enemy.x);
       const track = this.track(enemy.id, enemy.x, enemy.y, target, dt);
       const flashing = flash?.has(enemy.id) ?? false;
       const sprite = assets?.enemies[enemy.kind];
-      if (!sprite) { drawEnemyVector(ctx, enemy, time, flashing); continue; }
-      this.setPose(track, flashing ? 1 : 0, 0);
-      drawSprite(ctx, sprite, enemy.x, enemy.y, enemy.radius * ENEMY_SCALE, this.pose,
-        enemy.kind === 'brute' || enemy.kind === 'apex' ? 0.035 : 0.06);
+      if (!sprite) { drawEnemyVector(ctx, enemy, time, flashing); }
+      else {
+        this.setPose(track, flashing ? 1 : 0, 0);
+        drawSprite(ctx, sprite, enemy.x, enemy.y, enemy.radius * ENEMY_SCALE, this.pose,
+          enemy.kind === 'brute' || enemy.kind === 'apex' || enemy.kind === 'shielder' || enemy.kind === 'suppressor' ? 0.035 : 0.06);
+      }
+      drawEnemyGear(ctx, enemy, track.angle, time);
     }
 
     const aim = this.aim(world, player, live);
