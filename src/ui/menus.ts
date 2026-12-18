@@ -23,7 +23,7 @@ const content: Record<View, { title: string; caption: string; eyebrow: string }>
 const LOADOUTS: Record<StartingWeapon, { name: string; role: string }> = {
   pulse: { name: 'Glock 17', role: '9mm pistol, long reach' },
   scatter: { name: 'M870', role: 'Pump shotgun, close spread' },
-  arc: { name: 'MP5', role: 'SMG, ricochets between targets' },
+  arc: { name: 'MP5', role: 'Three-round SMG burst, ricochets' },
   rail: { name: 'M24 DMR', role: 'Marksman rifle, pierces' },
 };
 const DIFFICULTY_ROLE: Record<Difficulty, string> = {
@@ -82,7 +82,7 @@ function loadoutPicker(save: SaveData, actions: Actions): HTMLElement {
   return form;
 }
 
-export function showMenu(root: HTMLElement, view: View, state: GameState, save: SaveData, loading: boolean, actions: Actions): void {
+export function showMenu(root: HTMLElement, view: View, state: GameState, save: SaveData, loading: boolean, actions: Actions, installButton?: HTMLButtonElement): void {
   const { title, caption, eyebrow } = content[view];
   const panel = el('section', `panel menu-panel menu-${view}`);
   panel.setAttribute('role', 'dialog');
@@ -159,7 +159,8 @@ export function showMenu(root: HTMLElement, view: View, state: GameState, save: 
   add('shake', 'Screen shake', { pressed: save.shake });
   panel.append(footer);
   const oldKey = root.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focusKey : undefined;
+  if (installButton && (view === 'title' || view === 'pause')) footer.append(installButton);
   root.replaceChildren(panel);
-  const target = oldKey ? Array.from(panel.querySelectorAll<HTMLElement>('[data-focus-key]')).find(node => node.dataset.focusKey === oldKey) : undefined;
+  const target = oldKey ? Array.from(panel.querySelectorAll<HTMLElement>('[data-focus-key]')).find(node => node.dataset.focusKey === oldKey && !node.hidden) : undefined;
   (target ?? footer.querySelector<HTMLButtonElement>('.primary:not(:disabled)'))?.focus({ preventScroll: true });
 }

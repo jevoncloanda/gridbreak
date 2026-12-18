@@ -1,15 +1,17 @@
 /// <reference lib="dom" />
 
-import type { Rect, Room, Tree } from '../engine/data/structures';
+import type { Destructible, Rect, Room, Tree } from '../engine/data/structures';
 import { WEAPONS } from '../engine/data/weapons';
 import type { Enemy, GameState, Vec, WeaponId } from '../engine/types';
 import { lineBlocked, worldOf } from '../engine/world';
 import { CELL, type Structure, type World } from '../engine/worldgen';
 import { CHARACTER_DIAMETER, WEAPON_POSE, type Assets } from './assets';
 import { PLAYER_FLASH_ID } from './effects';
+import { DuskLighting } from './lighting';
+import { ThreatChevrons } from './threats';
 import { LruCache } from './lru';
 import {
-  drawBarrel, drawEnemyBase, drawEnemyGear, drawEnemyVector, drawGem, drawHazard, drawObjective, drawPickup,
+  drawBarrel, drawDestructible, drawEnemyBase, drawEnemyGear, drawEnemyVector, drawGem, drawHazard, drawObjective, drawPickup,
   drawPlayerBase, drawPlayerGear, drawPlayerLoadout, drawPlayerVector, drawProjectile, drawShadow, drawSprite, drawWarning, type Pose,
 } from './sprites';
 import { canopyOf, drawCanopy, PALETTE, paintWorld, type Canopy } from './world-art';
@@ -38,6 +40,8 @@ export interface FrameFx {
   slotRecoil?: Float32Array;
   slotAngle?: Float32Array;
   slotHasAim?: Uint8Array;
+  scorches?: (visit: (x: number, y: number, radius: number) => void) => void;
+  threats?: boolean;
 }
 
 interface Track { angle: number; x: number; y: number; phase: number; moving: number; seen: number }
@@ -66,6 +70,11 @@ const overlaps = (r: Rect, v: Rect, pad = 0) => r.x1 + pad > v.x0 && r.x0 - pad 
 
 export class ArenaCanvas {
   private readonly ctx: CanvasRenderingContext2D;
+  private readonly dusk = new DuskLighting();
+  private threats?: ThreatChevrons;
+  private aimAngle = 0;
+  private readonly view: Rect = { x0: 0, y0: 0, x1: 0, y1: 0 };
+  private readonly structures: Structure[] = [];
   private time = 0;
   private frame = 0;
   private assets: Assets | undefined;
@@ -98,6 +107,7 @@ export class ArenaCanvas {
     this.assets = assets;
     this.chunks.clear();
     this.warmSprites(assets);
+    this.threats ??= new ThreatChevrons(this.canvas);
     const { dataset } = this.canvas;
     dataset.assetsLoaded = String(assets.loaded);
     dataset.assetsFailed = String(assets.failed);
@@ -158,7 +168,8 @@ export class ArenaCanvas {
     const left = state.player.x - viewWidth / 2 - (fx.offset?.x ?? 0);
     const top = state.player.y - viewHeight / 2 - (fx.offset?.y ?? 0);
     const scaleX = pixelWidth / width * zoom, scaleY = pixelHeight / height * zoom;
-    const view: Rect = { x0: left, y0: top, x1: left + viewWidth, y1: top + viewHeight };
+    const view = this.view;
+    view.x0 = left; view.y0 = top; view.x1 = left + viewWidth; view.y1 = top + viewHeight;
 
     ctx.save();
     try {
@@ -170,16 +181,26 @@ export class ArenaCanvas {
       this.shadeRooms(state, nearby, view, step);
       ctx.beginPath();
       underlay?.(ctx, view);
+      for (const structure of nearby) {
+        for (const d of structure.doors) if (d.leaf) this.drawProp(state, d.leaf, view);
+        for (const cover of structure.cover) if (cover.destructibles) {
+          for (const prop of cover.destructibles) this.drawProp(state, prop, view);
+        }
+      }
       this.drawEntities(state, step, fx, world);
       this.drawCanopies(state, world, view, step);
       if (state.waveModifier === 'dusk') {
-        ctx.fillStyle = 'rgba(14, 22, 42, 0.24)';
-        ctx.fillRect(view.x0, view.y0, view.x1 - view.x0, view.y1 - view.y0);
+        this.dusk.draw(ctx, state, view, width, height, this.aimAngle, fx, this.time);
       }
       ctx.beginPath();
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
       overlay?.(ctx);
+      if (fx.threats) {
+        this.threats ??= new ThreatChevrons(canvas);
+        ctx.setTransform(pixelWidth / width, 0, 0, pixelHeight / height, 0, 0);
+        this.threats.draw(ctx, state, view, width, height, this.time);
+      }
     } finally {
       // The current path isn't part of the saved context state.
       ctx.beginPath();
@@ -244,8 +265,17 @@ export class ArenaCanvas {
     return chunk;
   }
 
+  private drawProp(state: GameState, prop: Destructible, view: Rect): void {
+    if (!overlaps(prop.rect, view, 6)) return;
+    const damage = state.propDamage.get(prop.key);
+    if (damage?.hp === 0) return;
+    drawDestructible(this.ctx, prop, damage ? 1 - damage.hp / prop.maxHp : 0,
+      damage ? state.time - damage.time : Infinity, this.assets?.tiles.crate[0]);
+  }
+
   private structuresNear(world: World, view: Rect): Structure[] {
-    const out: Structure[] = [];
+    const out = this.structures;
+    out.length = 0;
     for (let cy = Math.floor(view.y0 / CELL); cy <= Math.floor(view.y1 / CELL); cy++) {
       for (let cx = Math.floor(view.x0 / CELL); cx <= Math.floor(view.x1 / CELL); cx++) {
         for (const s of world.cell(cx, cy).structures) if (overlaps(s.bounds, view)) out.push(s);
@@ -346,6 +376,7 @@ export class ArenaCanvas {
 
     const aim = this.aim(world, player, live);
     const track = this.track(PLAYER_TRACK, player.x, player.y, aim, dt);
+    this.aimAngle = track.angle;
     const flashing = flash?.has(PLAYER_FLASH_ID) ?? false;
     const primary = player.weapons[0]?.kind ?? 'pulse';
     const pose = WEAPON_POSE[primary];

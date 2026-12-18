@@ -1,12 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
+import { assetFiles } from '../src/render/assets';
 
-const runURL = '/?testWaveDuration=3';
+const runURL = './?testWaveDuration=3';
 const saveKey = 'gridbreak_save_v1';
 
 declare global {
   interface Window {
     __drawnPlayerX?: number;
     __gridbreakFrameWork?: number[];
+    __gridbreakDuskFrames?: number;
+    __gridbreakFlareChevronX?: number;
   }
 }
 
@@ -32,10 +35,16 @@ async function observePlayer(page: Page) {
       if (this.canvas.id === 'arena' && image instanceof HTMLCanvasElement && image.dataset.layer === 'floor') {
         arenaTransforms.set(this, this.getTransform());
       }
+      if (this.canvas.id === 'arena' && image instanceof HTMLCanvasElement && image.dataset.layer === 'dusk') {
+        window.__gridbreakDuskFrames = (window.__gridbreakDuskFrames ?? 0) + 1;
+      }
       return Reflect.apply(drawImage, this, args);
     } as typeof proto.drawImage;
     proto.stroke = function (path?: Path2D) {
       const arena = arenaTransforms.get(this);
+      if (this.canvas.id === 'arena' && this.strokeStyle === '#73eaff' && Math.abs(this.lineWidth - 2.2) < 0.01) {
+        window.__gridbreakFlareChevronX = this.getTransform().e * this.canvas.clientWidth / this.canvas.width;
+      }
       if (arena && this.strokeStyle === '#73eaff') {
         window.__drawnPlayerX = arena.inverse().multiply(this.getTransform()).e;
       }
@@ -94,7 +103,6 @@ test.beforeEach(async ({ page }) => {
     if (request.failure()?.errorText !== 'net::ERR_ABORTED') messages.push(`request failed: ${request.url()}`);
   });
   await observePlayer(page);
-  await page.goto(runURL);
 });
 
 test.afterEach(({ page }) => {
@@ -109,6 +117,7 @@ async function expectImagesLoaded(page: Page, selector: string) {
 }
 
 test('play, move and dash, visit the shop, and retain the record', async ({ page, context, isMobile }) => {
+  await page.goto(runURL);
   const title = page.getByRole('dialog', { name: 'GRIDBREAK' });
   await expect(title).toBeVisible();
   await expectViewportFit(page, '.menu-title');
@@ -272,7 +281,7 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
 });
 
 test('sells a weapon at full inventory, verifies two-stage zero-scroll Armory, boss bar, and wave-start frame budget', async ({ page, isMobile }) => {
-  await page.goto('/?testWaveDuration=3&testFullLoadout=1&testBoss=1&testLevelUp=1');
+  await page.goto('./?testWaveDuration=3&testFullLoadout=1&testBoss=1&testLevelUp=1');
   const title = page.getByRole('dialog', { name: 'GRIDBREAK' });
   await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
   const play = title.getByRole('button', { name: 'Play' });
@@ -371,7 +380,7 @@ test('portrait mobile shows rotate-to-landscape guard with working dismiss toggl
 });
 
 test('expanded 8/8 weapon slots and relic badges fit Armory without vertical scroll', async ({ page, isMobile }) => {
-  await page.goto('/?testWaveDuration=3&testFullLoadout=8');
+  await page.goto('./?testWaveDuration=3&testFullLoadout=8');
   const title = page.getByRole('dialog', { name: 'GRIDBREAK' });
   await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
   const play = title.getByRole('button', { name: 'Play' });
@@ -389,10 +398,100 @@ test('expanded 8/8 weapon slots and relic badges fit Armory without vertical scr
 });
 
 test('PWA manifest and app icons resolve cleanly without 404s', async ({ request }) => {
-  for (const asset of ['./manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png']) {
+  for (const asset of ['./manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './sw.js']) {
     const res = await request.get(asset);
     expect(res.status(), `${asset} should return HTTP 200`).toBe(200);
     expect((await res.body()).byteLength).toBeGreaterThan(200);
   }
 });
 
+
+test('composites Dusk and places an off-screen flare chevron inside the right edge', async ({ page }) => {
+  await page.goto('./?testWaveDuration=8&testDusk=1');
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.__gridbreakDuskFrames ?? 0)).toBeGreaterThan(5);
+  await expect.poll(() => page.evaluate(() => {
+    const x = window.__gridbreakFlareChevronX ?? 0;
+    return x > innerWidth - 60 && x < innerWidth - 8;
+  })).toBe(true);
+  await page.waitForFunction(() => (window.__gridbreakDuskFrames ?? 0) >= 60);
+  const worst = await page.evaluate(() => Math.max(...window.__gridbreakFrameWork!.slice(-45)));
+  console.info(`Dusk frame work: worst ${worst.toFixed(1)} ms over 45 frames`);
+  expect(worst).toBeLessThan(16);
+});
+
+test('reloads the production game offline with decoded sprites', async ({ page, context }) => {
+  await page.goto('./');
+  const arena = page.locator('#arena');
+  await expect(arena).toHaveAttribute('data-assets', 'ready');
+  const count = assetFiles().length;
+  await expect.poll(() => page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (registration?.active?.state !== 'activated') return 0;
+    const cache = await caches.open('gridbreak-shell-v1');
+    return (await cache.keys()).filter(request => request.url.includes('/assets/pack/')).length;
+  })).toBe(count);
+  await context.setOffline(true);
+  try {
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+    await expect(arena).toHaveAttribute('data-assets-failed', '0');
+  } finally {
+    await context.setOffline(false);
+  }
+});
+
+test('offers a native install only when prompted and hides it during combat or after installation', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.addEventListener('test-install-prompt', () => {
+      const event = new Event('beforeinstallprompt', { cancelable: true });
+      Object.assign(event, {
+        prompt: async () => { document.body.dataset.prompted = 'yes'; },
+        userChoice: Promise.resolve({ outcome: 'dismissed' }),
+      });
+      window.dispatchEvent(event);
+    });
+  });
+  await page.goto(runURL);
+  const install = page.getByRole('button', { name: 'Install App' });
+  await expect(install).toBeHidden();
+  await page.evaluate(() => window.dispatchEvent(new Event('test-install-prompt')));
+  await expect(install).toBeVisible();
+  await install.click();
+  await expect(page.locator('body')).toHaveAttribute('data-prompted', 'yes');
+  await expect(install).toBeHidden();
+  await page.evaluate(() => window.dispatchEvent(new Event('test-install-prompt')));
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(install).toBeHidden();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(install).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
+  await expect(install).toBeHidden();
+});
+
+test('shows dismissible iPad install instructions and hides the action in standalone mode', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperties(navigator, {
+      userAgent: { value: 'Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15' },
+      platform: { value: 'MacIntel' },
+      maxTouchPoints: { value: 5 },
+      standalone: { value: sessionStorage.getItem('test-standalone') === '1' },
+    });
+  });
+  await page.goto(runURL);
+  const install = page.getByRole('button', { name: 'Install App' });
+  await expect(install).toBeVisible();
+  const menu = page.locator('#modal');
+  expect(await menu.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  await install.click();
+  const dialog = page.getByRole('dialog', { name: 'Install GRIDBREAK' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Add to Home Screen');
+  await expectViewportFit(page, '.install-dialog');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(install).toBeFocused();
+  await page.evaluate(() => sessionStorage.setItem('test-standalone', '1'));
+  await page.reload();
+  await expect(install).toBeHidden();
+});

@@ -21,7 +21,7 @@ it('keeps effect pools at fixed capacity under a heavy burst', () => {
   const burst: FrameEvent[] = [];
   for (let i = 0; i < 400; i++) {
     burst.push({ type: 'hit', id: i, x: i, y: i, damage: 10, crit: i % 3 === 0 }, { type: 'kill', kind: 'swarmer', x: i, y: 0 },
-      { type: 'beam', weapon: 'arc', from: { x: 0, y: 0 }, to: { x: i, y: 1 } });
+      { type: 'rifle_trace', x: 0, y: 0, endX: i, endY: 1 });
   }
   effects.consume(burst, true);
   effects.update(1 / 60);

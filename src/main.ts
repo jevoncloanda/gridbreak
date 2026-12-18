@@ -1,3 +1,5 @@
+/// <reference types="vite/client" />
+
 import './style.css';
 import './ui/touch.css';
 import { continueEndless, createGame, enemyMaxHp, FIXED_DT, step } from './engine/sim';
@@ -5,10 +7,12 @@ import { WEAPON_LIMIT } from './engine/shop';
 import { Synth } from './audio/synth';
 import { Effects } from './render/effects';
 import { ArenaCanvas, viewExtent } from './render/canvas';
-import { loadAssets } from './render/assets';
+import { assetFiles, assetUrl, loadAssets } from './render/assets';
 import { loadSave, recordRun, writeSave, type RunTally } from './storage/save';
 import { Hud } from './ui/hud';
 import { showMenu } from './ui/menus';
+import { PwaInstall } from './ui/pwa';
+import { landmarkAt } from './engine/world';
 import { requestLandscapeLock, RotateGuard } from './ui/rotate';
 import { showShop } from './ui/shop-ui';
 import { TouchControls } from './ui/touch';
@@ -25,10 +29,13 @@ const fullLoadoutParam = override !== undefined ? params.get('testFullLoadout') 
 const fullLoadout = fullLoadoutParam === '1' || fullLoadoutParam === '8';
 const fullLoadoutSlots = fullLoadoutParam === '8' ? 8 : WEAPON_LIMIT;
 const testBoss = override !== undefined && params.get('testBoss') === '1';
+const testDusk = override !== undefined && params.get('testDusk') === '1';
 const testLevelUp = override !== undefined && params.get('testLevelUp') === '1';
 const save = loadSave();
 const synth = new Synth();
 const effects = new Effects();
+const install = new PwaInstall();
+const scorches = effects.forEachScorch.bind(effects);
 synth.setMuted(save.muted);
 window.addEventListener('pointerdown', () => synth.unlock());
 window.addEventListener('keydown', () => synth.unlock());
@@ -86,6 +93,10 @@ function restart() {
       impulse: { x: 0, y: 0 }, actionTime: 1.5, chargeTell: 0, chargeTime: 0, chargeHeading: { x: -1, y: 0 },
     });
   }
+  if (testDusk) {
+    state.waveModifier = 'dusk';
+    state.objective = { kind: 'supply_flare', x: state.player.x + 1100, y: state.player.y, timer: 19, maxTimer: 19, completed: false };
+  }
   if (testLevelUp) {
     state.shop.pendingLevels = 1;
   }
@@ -127,11 +138,12 @@ function refresh() {
     shake: () => { save.shake = !save.shake; writeSave(save); refresh(); },
     endless: () => { continueEndless(state); refresh(); },
     loadout: choice => { Object.assign(save, choice); writeSave(save); },
-  });
+  }, install.button);
 }
 const movement = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'];
 const dashKeys = ['Space', 'ShiftLeft', 'ShiftRight'];
 window.addEventListener('keydown', e => {
+  if (install.modalOpen || e.defaultPrevented) return;
   if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) { togglePause(); return; }
   if (!running() || (!movement.includes(e.code) && !dashKeys.includes(e.code))) return;
   if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return;
@@ -161,6 +173,7 @@ function frame(now: number) {
       dash = false;
       const events = state.events ?? [];
       effects.consume(events, save.shake);
+      synth.setIndoors(Boolean(landmarkAt(state)));
       for (const event of events) {
         switch (event.type) {
           case 'fire': synth.play(event.weapon); break;
@@ -169,6 +182,8 @@ function frame(now: number) {
           case 'scrap': case 'dash': case 'level': case 'boss': synth.play(event.type); break;
           case 'pickup': synth.play('pickup'); break;
           case 'barrel_boom': synth.play('boom'); break;
+          case 'impact': if (event.surface) synth.play(event.surface); break;
+          case 'shockwave': synth.play('shockwave'); break;
         }
       }
       if (effects.hitStop > 0) accumulator = 0;
@@ -188,6 +203,7 @@ function frame(now: number) {
     offset: save.shake ? effects.offset : undefined, flash: effects.flash,
     recoil: effects.recoil, recoilWeapon: effects.recoilWeapon,
     slotRecoil: effects.slotRecoil, slotAngle: effects.slotAngle, slotHasAim: effects.slotHasAim,
+    scorches, threats: running(),
   }, ctx => effects.draw(ctx), (ctx, view) => effects.drawDecals(ctx, view));
   hud.updateMap(state);
   if (frameWork) {
@@ -198,3 +214,18 @@ function frame(now: number) {
 }
 refresh();
 requestAnimationFrame(frame);
+
+async function enableOffline(): Promise<void> {
+  if (!('serviceWorker' in navigator) || !import.meta.env.PROD) return;
+  try {
+    await navigator.serviceWorker.register('./sw.js');
+    const registration = await navigator.serviceWorker.ready;
+    registration.active?.postMessage({
+      type: 'cache-sprites',
+      paths: assetFiles().map(assetUrl),
+    });
+  } catch {
+    // The game can run in browsers or contexts that deny service workers.
+  }
+}
+void enableOffline();

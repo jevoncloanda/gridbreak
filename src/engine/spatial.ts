@@ -15,8 +15,9 @@ export class SpatialHash<T extends Body> {
     cell.push(body);
     this.maxRadius = Math.max(this.maxRadius, body.radius);
   }
-  query(x: number, y: number, radius: number): T[] {
-    const reach = radius + this.maxRadius, size = this.cellSize, result: T[] = [];
+  query(x: number, y: number, radius: number, result: T[] = []): T[] {
+    const reach = radius + this.maxRadius, size = this.cellSize;
+    result.length = 0;
     for (let i = Math.floor((x - reach) / size); i <= Math.floor((x + reach) / size); i++) {
       const column = this.cells.get(i);
       if (!column) continue;

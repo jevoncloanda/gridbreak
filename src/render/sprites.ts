@@ -3,6 +3,7 @@
 import { CHARGE_TELEGRAPH, MARKSMAN_LOCK, SPAWN_TELEGRAPH } from '../engine/data/enemies';
 import { RELIC_TIER_COLOR } from '../engine/data/relics';
 import type { Barrel, Enemy, EnemyId, Gem, Hazard, Pickup, Player, Projectile, Tier, WaveObjective, Weapon, WeaponId } from '../engine/types';
+import type { Destructible } from '../engine/data/structures';
 import type { Sprite } from './assets';
 
 type Context = CanvasRenderingContext2D;
@@ -560,10 +561,8 @@ export function drawPlayerLoadout(
       const wx = player.x + cosP * lx - sinP * ly;
       const wy = player.y + sinP * lx + cosP * ly;
       const recoil = slotRecoil ? slotRecoil[i] : 0;
-      const kick = recoil * recoil * 3.4;
-      const aim = i === 0
-        ? primaryAngle
-        : (slotHasAim && slotHasAim[i] && slotAngle ? slotAngle[i] : primaryAngle);
+      const kick = recoil * recoil * (weapon.kind === 'scatter' ? 6 : weapon.kind === 'rail' || weapon.kind === 'coil' ? 4.5 : 2.8);
+      const aim = slotHasAim?.[i] && slotAngle && (i > 0 || recoil > 0.35) ? slotAngle[i] : primaryAngle;
 
       ctx.save();
       ctx.translate(wx, wy);
@@ -599,11 +598,18 @@ export function drawMuzzle(ctx: Context, x: number, y: number, angle: number, we
   ctx.translate(x, y);
   ctx.rotate(angle);
   ctx.globalAlpha *= Math.min(1, strength * 1.4);
-  const length = 7 + 9 * strength;
+  const profile = TRACER[weapon];
+  const length = profile.flash * (0.6 + strength);
+  const flare = profile.flare;
   ctx.beginPath();
-  ctx.moveTo(0, -4); ctx.lineTo(length, 0); ctx.lineTo(0, 4); ctx.lineTo(-2, 0);
+  ctx.moveTo(-2, 0);
+  ctx.lineTo(length * 0.2, -flare);
+  ctx.lineTo(length * 0.55, -flare * 0.36);
+  ctx.lineTo(length, 0);
+  ctx.lineTo(length * 0.55, flare * 0.36);
+  ctx.lineTo(length * 0.2, flare);
   ctx.closePath();
-  ctx.fillStyle = weapon === 'cryo' ? '#bfe3ff' : '#ffc55a';
+  ctx.fillStyle = profile.color;
   ctx.fill();
   ctx.beginPath();
   ctx.ellipse(1.5, 0, length * 0.45, 2.2, 0, 0, TAU);
@@ -639,27 +645,70 @@ export function drawGem(ctx: Context, gem: Gem, time: number, sprite: Sprite | u
   ctx.restore();
 }
 
+const TRACER = {
+  pulse: { length: 18, width: 1.7, color: '#ffd27a', flash: 12, flare: 3 },
+  scatter: { length: 14, width: 1.4, color: '#ff9f51', flash: 23, flare: 9 },
+  arc: { length: 24, width: 1.4, color: '#ffe6aa', flash: 13, flare: 4 },
+  rail: { length: 76, width: 2.2, color: '#fff1d1', flash: 29, flare: 4 },
+  cryo: { length: 13, width: 3.8, color: '#9fd0ff', flash: 15, flare: 6 },
+  coil: { length: 35, width: 2.1, color: '#ffb45f', flash: 21, flare: 5 },
+};
+const HOSTILE_TRACER = { length: 18, width: 3.2, color: '#ff6653' };
+
 export function drawProjectile(ctx: Context, shot: Projectile): void {
+  const style = shot.hostile ? HOSTILE_TRACER : TRACER[shot.weapon ?? 'pulse'];
   ctx.save();
   ctx.translate(shot.x, shot.y);
   ctx.rotate(Math.atan2(shot.velocity.y, shot.velocity.x));
-  const r = shot.radius;
-  // Player rounds are warm tracers with a dark rim so they read on pale floors; enemy fire is red.
-  const color = shot.hostile ? '#e2553f' : shot.slow > 0 ? '#9fd0ff' : '#ffd36a';
+  if (shot.weapon === 'rail') {
+    ctx.fillStyle = '#cbd6dc55';
+    ctx.fillRect(-style.length * 1.5, -2.6, style.length * 1.5, 5.2);
+  }
   ctx.beginPath();
-  ctx.ellipse(-r * 1.6, 0, shot.hostile ? r * 1.8 : r * 3.8, r * 1.1, 0, 0, TAU);
-  ctx.fillStyle = color;
-  ctx.globalAlpha = 0.45;
+  ctx.moveTo(-style.length, 0);
+  ctx.lineTo(-3, -style.width);
+  ctx.lineTo(3, 0);
+  ctx.lineTo(-3, style.width);
+  ctx.closePath();
+  ctx.fillStyle = style.color;
   ctx.fill();
-  ctx.globalAlpha = 1;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, shot.hostile ? r : r * 2.1, r, 0, 0, TAU);
-  ctx.fillStyle = shot.hostile ? color : '#fff6d8';
-  ctx.fill();
-  ctx.lineWidth = 1.2;
-  ctx.strokeStyle = 'rgba(30, 24, 16, 0.75)';
+  ctx.strokeStyle = '#26221c88';
+  ctx.lineWidth = 0.75;
   ctx.stroke();
+  ctx.fillStyle = shot.hostile ? '#ffc4a6' : '#fff8e5';
+  ctx.fillRect(-5, -0.65, 6, 1.3);
   ctx.restore();
+}
+
+export function drawDestructible(ctx: Context, prop: Destructible, damage: number, age: number, crate?: Sprite): void {
+  const r = prop.rect, w = r.x1 - r.x0, h = r.y1 - r.y0;
+  const shake = age < 0.14 ? Math.sin(age * 100) * (1 - age / 0.14) * 3 : 0;
+  const x = r.x0 + shake, y = r.y0;
+  ctx.fillStyle = '#16120d55';
+  ctx.fillRect(x + 4, y + 5, w, h);
+  if (prop.kind === 'crate' && crate) ctx.drawImage(crate.image, x, y, w, h);
+  else {
+    ctx.fillStyle = prop.kind === 'door' ? '#91623c' : '#8a5f3c';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = '#c08b54';
+    if (w >= h) ctx.fillRect(x + 3, y + 2, w - 6, 3);
+    else ctx.fillRect(x + 2, y + 3, 3, h - 6);
+  }
+  ctx.strokeStyle = '#39281e';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x, y, w, h);
+  if (damage > 0) {
+    ctx.beginPath();
+    ctx.moveTo(x + w * 0.18, y + h * 0.26);
+    ctx.lineTo(x + w * 0.47, y + h * 0.56);
+    ctx.lineTo(x + w * 0.64, y + h * 0.42);
+    ctx.lineTo(x + w * (0.7 + damage * 0.25), y + h * 0.79);
+    if (damage > 0.5) {
+      ctx.moveTo(x + w * 0.47, y + h * 0.56);
+      ctx.lineTo(x + w * 0.36, y + h * 0.96);
+    }
+    ctx.stroke();
+  }
 }
 
 /**

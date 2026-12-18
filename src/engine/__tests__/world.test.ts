@@ -248,7 +248,7 @@ describe('navigation', () => {
 
   const trapped = (state: GameState) => {
     const world = worldOf(state);
-    return [state.player, ...state.enemies.filter(e => e.hp > 0)].find(b => blocked(world, b.x, b.y, b.radius - 0.5, true));
+    return [state.player, ...state.enemies.filter(e => e.hp > 0)].find(b => blocked(world, b.x, b.y, b.radius - 0.5, true, state));
   };
 
   it('never leaves a body inside walls or cover across bot campaigns', () => {

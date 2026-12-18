@@ -17,8 +17,8 @@ function steer(s: GameState, want: Vec): Vec {
   for (let k = 0; k < 16; k++) {
     const a = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
     const dx = Math.cos(a), dy = Math.sin(a);
-    if (blocked(world, p.x + dx * PROBE, p.y + dy * PROBE, p.radius + 2, true)) continue;
-    if (k <= 6 && !blocked(world, p.x + dx * FAR_PROBE, p.y + dy * FAR_PROBE, p.radius + 2, true)) return { x: dx, y: dy };
+    if (blocked(world, p.x + dx * PROBE, p.y + dy * PROBE, p.radius + 2, true, s, true)) continue;
+    if (k <= 6 && !blocked(world, p.x + dx * FAR_PROBE, p.y + dy * FAR_PROBE, p.radius + 2, true, s, true)) return { x: dx, y: dy };
     fallback ??= { x: dx, y: dy };
   }
   return fallback ?? want;

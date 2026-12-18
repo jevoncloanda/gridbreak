@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 
 import type { Cover, Decor, FloorKind, GroundKind, Rect, Tree } from '../engine/data/structures';
-import { CELL, hash4, type Road, type Structure, type World } from '../engine/worldgen';
+import { CELL, CURB_WIDTH, hash4, type Road, type Structure, type World } from '../engine/worldgen';
 import type { Assets, Sprite } from './assets';
 
 /*
@@ -99,7 +99,7 @@ function roads(ctx: Ctx, list: readonly Road[]): void {
     line(r); ctx.strokeStyle = PALETTE.dirt; ctx.lineWidth = r.width; ctx.stroke();
   }
   for (const r of list) if (r.kind === 'street') { line(r); ctx.strokeStyle = PALETTE.sidewalk; ctx.lineWidth = r.width + 120; ctx.stroke(); }
-  for (const r of list) if (r.kind === 'street') { line(r); ctx.strokeStyle = PALETTE.curb; ctx.lineWidth = r.width + 12; ctx.stroke(); }
+  for (const r of list) if (r.kind === 'street') { line(r); ctx.strokeStyle = PALETTE.curb; ctx.lineWidth = r.width + CURB_WIDTH * 2; ctx.stroke(); }
   for (const r of list) if (r.kind === 'street') { line(r); ctx.strokeStyle = PALETTE.asphalt; ctx.lineWidth = r.width; ctx.stroke(); }
   ctx.setLineDash([60, 60]);
   for (const r of list) if (r.kind === 'street') {
@@ -385,6 +385,7 @@ function doors(ctx: Ctx, b: Structure): void {
     // Threshold strip across the opening.
     ctx.fillStyle = 'rgba(110, 96, 78, 0.5)';
     if (d.axis === 'h') ctx.fillRect(d.from, d.at - 14, span, 28); else ctx.fillRect(d.at - 14, d.from, 28, span);
+    if (d.leaf) continue;
     const side = h < 0.5 ? 1 : -1;
     for (const [hinge, dir] of [[d.from, 1], [d.to, -1]] as const) {
       const hx = d.axis === 'h' ? hinge : d.at, hy = d.axis === 'h' ? d.at : hinge;
@@ -485,14 +486,14 @@ export function paintWorld(ctx: Ctx, view: Rect, world: World, assets: Assets | 
   for (const s of structures) {
     for (const w of s.walls) shadowOf(ctx, w, 30, 0);
     const outdoor = s.walls.length === 0;
-    for (const c of s.cover) for (const r of c.rects) shadowOf(ctx, r, c.kind === 'car' ? 20 : c.kind === 'fence' ? 10 : outdoor ? 14 : 12, c.kind === 'car' || c.kind === 'hedge' ? 14 : 3);
+    for (const c of s.cover) if (!c.destructibles) for (const r of c.rects) shadowOf(ctx, r, c.kind === 'car' ? 20 : c.kind === 'fence' ? 10 : outdoor ? 14 : 12, c.kind === 'car' || c.kind === 'hedge' ? 14 : 3);
     for (const d of s.decor) if (d.kind !== 'rug' && d.kind !== 'parking') shadowOf(ctx, d.rect, 6);
   }
   for (const t of trees) treeShadow(ctx, t);
 
   for (const s of structures) {
     for (const d of s.decor) if (d.kind !== 'rug' && d.kind !== 'parking') decorPiece(ctx, d);
-    for (const c of s.cover) coverPiece(ctx, c, assets?.tiles);
+    for (const c of s.cover) if (!c.destructibles) coverPiece(ctx, c, assets?.tiles);
   }
   for (const s of structures) for (const w of s.walls) wall(ctx, w);
   ctx.strokeStyle = PALETTE.wallLine;
