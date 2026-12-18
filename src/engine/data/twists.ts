@@ -10,11 +10,31 @@ export interface WaveModifierInfo {
 export const WAVE_MODIFIERS: Record<WaveModifier, WaveModifierInfo> = {
   swarm_surge: { id: 'swarm_surge', name: 'Swarm Surge', blurb: 'Lighter enemies, denser rushers & bombers' },
   volatile_stockpile: { id: 'volatile_stockpile', name: 'Volatile Stockpile', blurb: 'Extra red fuel barrels across lanes' },
-  dusk: { id: 'dusk', name: 'Dusk', blurb: 'Twilight visibility — watch lasers & rings' },
+  dusk: { id: 'dusk', name: 'Dusk', blurb: 'Night falls: fire lights the dark, +15% Salvage & XP' },
   lockdown: { id: 'lockdown', name: 'Lockdown', blurb: 'Heavy Shielders, Marksmen & Suppressors' },
+  artillery: { id: 'artillery', name: 'Artillery Barrage', blurb: 'Shells hit open ground: move through buildings' },
+  breach_clear: { id: 'breach_clear', name: 'Breach & Clear', blurb: 'Reinforced doors, loot crates, stocked rooms' },
+  bounty_rush: { id: 'bounty_rush', name: 'Bounty Rush', blurb: 'Elites everywhere, +25% Salvage' },
+  heavy_rain: { id: 'heavy_rain', name: 'Heavy Rain', blurb: 'Downpour hides faster flanking packs' },
+  fog: { id: 'fog', name: 'Smoke / Fog', blurb: 'Haze outdoors, interiors stay clear' },
 };
 
-const MODIFIER_LIST: readonly WaveModifier[] = ['swarm_surge', 'volatile_stockpile', 'dusk', 'lockdown'];
+/** Scenario tuning shared by the engine and its tests. */
+export const SCENARIO = {
+  duskBonus: 1.15,
+  bountyElite: 0.35,
+  bountyScrap: 1.25,
+  rainSpeed: 1.09,
+  breachDoorHp: 2,
+  breachCrates: 8,
+  breachPickups: 10,
+} as const;
+/** Base seconds between Artillery Barrage salvos (plus up to 1 s of hashed jitter). */
+export const ARTILLERY_INTERVAL = 3;
+
+const MODIFIER_LIST: readonly WaveModifier[] = [
+  'swarm_surge', 'volatile_stockpile', 'dusk', 'lockdown', 'artillery', 'breach_clear', 'bounty_rush', 'heavy_rain', 'fog',
+];
 
 export const ELITE_TRAITS: readonly EliteTrait[] = ['armored', 'hasted', 'reactive', 'regenerating'];
 

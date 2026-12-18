@@ -7,13 +7,13 @@ import { lineBlocked, worldOf } from '../engine/world';
 import { CELL, type Structure, type World } from '../engine/worldgen';
 import { CHARACTER_DIAMETER, WEAPON_POSE, type Assets } from './assets';
 import { PLAYER_FLASH_ID } from './effects';
-import { DuskLighting } from './lighting';
+import { DuskLighting, FogLayer, RainLayer } from './lighting';
 import { ThreatChevrons } from './threats';
 import { LruCache } from './lru';
 import {
   drawBarrel, drawDestructible, drawEnemyBase, drawEnemyGear, drawEnemyVector, drawGem, drawHazard, drawObjective, drawPickup,
   drawPlayerBase, drawPlayerGear, drawPlayerLoadout, drawPlayerVector, drawProjectile, drawReconMark, drawShadow, drawSprite,
-  drawTethers, drawTurret, drawWarning, type Pose,
+  drawTelegraphs, drawTethers, drawTurret, drawWarning, type Pose,
 } from './sprites';
 import { canopyOf, drawCanopy, PALETTE, paintWorld, type Canopy } from './world-art';
 
@@ -72,6 +72,8 @@ const overlaps = (r: Rect, v: Rect, pad = 0) => r.x1 + pad > v.x0 && r.x0 - pad 
 export class ArenaCanvas {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly dusk = new DuskLighting();
+  private readonly fog = new FogLayer();
+  private readonly rain = new RainLayer();
   private threats?: ThreatChevrons;
   private aimAngle = 0;
   private readonly view: Rect = { x0: 0, y0: 0, x1: 0, y1: 0 };
@@ -190,13 +192,20 @@ export class ArenaCanvas {
       }
       this.drawEntities(state, step, fx, world);
       this.drawCanopies(state, world, view, step);
-      if (state.waveModifier === 'dusk') {
-        this.dusk.draw(ctx, state, view, width, height, this.aimAngle, fx, this.time);
+      const mod = state.waveModifier;
+      if (mod === 'dusk' || mod === 'fog') {
+        if (mod === 'dusk') this.dusk.draw(ctx, state, view, width, height, fx, this.time);
+        else this.fog.draw(ctx, state, view, width, height, nearby, fx, this.time);
+        // Attack telegraphs always read above the darkness or haze: no cheap unseen hits.
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+        drawTelegraphs(ctx, state, this.time);
       }
       ctx.beginPath();
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
       overlay?.(ctx);
+      if (mod === 'heavy_rain') this.rain.draw(ctx, width, height, pixelWidth / width, pixelHeight / height, step);
       if (fx.threats) {
         this.threats ??= new ThreatChevrons(canvas);
         ctx.setTransform(pixelWidth / width, 0, 0, pixelHeight / height, 0, 0);

@@ -11,6 +11,9 @@ import { assetFiles, assetUrl, loadAssets } from './render/assets';
 import { loadSave, recordRun, unlockBadges, writeSave, type RunTally } from './storage/save';
 import { earnedBadges, type BadgeId } from './engine/data/badges';
 import { waveDefinition } from './engine/data/waves';
+import { WAVE_MODIFIERS } from './engine/data/twists';
+import { spawnThermite } from './engine/combat';
+import type { WaveModifier } from './engine/types';
 import { BadgeToast } from './ui/toast';
 import type { MusicMode } from './audio/synth';
 import { Hud } from './ui/hud';
@@ -36,6 +39,9 @@ const fullLoadout = fullLoadoutParam === '1' || fullLoadoutParam === '8';
 const fullLoadoutSlots = fullLoadoutParam === '8' ? 8 : WEAPON_LIMIT;
 const testBoss = override !== undefined && params.get('testBoss') === '1';
 const testDusk = override !== undefined && params.get('testDusk') === '1';
+/** Test-only: force a wave scenario (e.g. `?testScenario=fog`) on the first wave. */
+const scenarioParam = override !== undefined ? params.get('testScenario') : null;
+const testScenario = scenarioParam && scenarioParam in WAVE_MODIFIERS ? scenarioParam as WaveModifier : undefined;
 const testLevelUp = override !== undefined && params.get('testLevelUp') === '1';
 /** Test-only: stock the first Armory with the new weapons and trigger items, so layout checks see them. */
 let testOffers = override !== undefined && params.get('testOffers') === '1';
@@ -126,7 +132,7 @@ function startRun(code: string, daily: string | null) {
   if (!title) { recordRun(save, state, tally, false, runDaily ?? undefined); writeSave(save); }
   runCode = code;
   runDaily = daily;
-  state = createGame(seedFromCode(code), override, { weapon: save.weapon, difficulty: save.difficulty });
+  state = createGame(seedFromCode(code), override, { weapon: save.weapon, difficulty: save.difficulty, operator: save.operator });
   if (fullLoadout) {
     state.player.maxWeaponSlots = fullLoadoutSlots;
     const pool = (['pulse', 'scatter', 'arc', 'rail', 'cryo', 'coil', 'pulse', 'scatter'] as const);
@@ -144,6 +150,12 @@ function startRun(code: string, daily: string | null) {
       hp: enemyMaxHp(state, 'apex'), damage: 22, speed: 60, spawnTime: 0, slow: 0,
       impulse: { x: 0, y: 0 }, actionTime: 1.5, chargeTell: 0, chargeTime: 0, chargeHeading: { x: -1, y: 0 },
     });
+  }
+  if (testScenario) {
+    state.waveModifier = testScenario;
+    // Light the dark with a Thermite patch and a burning crater so fire FX and pockets are on screen.
+    spawnThermite(state, state.player.x + 140, state.player.y + 40, 66, 0);
+    state.hazards.push({ id: state.nextId++, kind: 'scorch', x: state.player.x - 160, y: state.player.y - 30, radius: 52, timer: 600, maxTimer: 600, damage: 0 });
   }
   if (testDusk) {
     state.waveModifier = 'dusk';
@@ -288,7 +300,10 @@ function frame(now: number) {
     hud.update(state, save.muted);
     touch.update(state);
   }
-  if (!paused) effects.update(elapsed);
+  if (!paused) {
+    if (running()) effects.fire(state.hazards, elapsed);
+    effects.update(elapsed);
+  }
   synth.updateMusic(musicMode());
   canvas.draw(state, paused ? 0 : elapsed, {
     offset: save.shake ? effects.offset : undefined, flash: effects.flash,

@@ -1,7 +1,8 @@
 import { MAX_WEAPON_LIMIT, relicBonus } from './data/relics';
 import { COVER_SURFACE, type Destructible, type Rect, type Surface, type TemplateKind } from './data/structures';
+import { KICK_RADIUS, OPERATORS } from './data/classes';
 import { ITEM_TRIGGERS } from './data/items';
-import { rollWaveModifier, rollWaveObjective } from './data/twists';
+import { rollWaveModifier, rollWaveObjective, SCENARIO } from './data/twists';
 import type { Body, Enemy, GameState, PickupKind, RelicId, Tier, Vec } from './types';
 import { CELL, CURB_WIDTH, hash4, worldFor, type Cell, type Structure, type World } from './worldgen';
 
@@ -71,13 +72,34 @@ export function rectDistance(r: Rect, x: number, y: number, normal?: Vec): numbe
   return Math.max(qx, qy);
 }
 
+/** Breach & Clear reinforces doors: they take twice the damage to break this wave. */
+export function propMaxHp(state: GameState, prop: Destructible): number {
+  return prop.kind === 'door' && state.waveModifier === 'breach_clear' ? prop.maxHp * SCENARIO.breachDoorHp : prop.maxHp;
+}
+
 export function propHp(state: GameState, prop: Destructible): number {
-  return state.propDamage.get(prop.key)?.hp ?? prop.maxHp;
+  return state.propDamage.get(prop.key)?.hp ?? propMaxHp(state, prop);
+}
+
+/** Breacher operator door kick: shove and stagger enemies standing near the door it smashes. */
+function doorKick(state: GameState, prop: Destructible): void {
+  const impulse = OPERATORS[state.operator].kickImpulse;
+  if (!impulse) return;
+  const cx = (prop.rect.x0 + prop.rect.x1) / 2, cy = (prop.rect.y0 + prop.rect.y1) / 2;
+  const px = state.player.x, py = state.player.y;
+  for (const e of state.enemies) {
+    if (e.hp <= 0 || e.spawnTime > 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > KICK_RADIUS ** 2) continue;
+    const dx = e.x - px, dy = e.y - py, d = Math.hypot(dx, dy) || 1;
+    const scale = e.kind === 'apex' ? 0.15 : 1;
+    e.impulse.x += dx / d * impulse * scale;
+    e.impulse.y += dy / d * impulse * scale;
+    if (e.kind !== 'apex') e.stun = Math.max(e.stun ?? 0, 0.35);
+  }
 }
 
 export function damageProp(state: GameState, prop: Destructible, damage: number, x: number, y: number, hostile = false): void {
   const record = state.propDamage.get(prop.key);
-  const before = record?.hp ?? prop.maxHp;
+  const before = record?.hp ?? propMaxHp(state, prop);
   if (before <= 0) return;
   const hp = Math.max(0, before - damage);
   if (record) { record.hp = hp; record.time = state.time; }
@@ -92,6 +114,7 @@ export function damageProp(state: GameState, prop: Destructible, damage: number,
     if (prop.kind === 'door' && state.player.items.includes('breacher_boots')) {
       state.player.breachTime = ITEM_TRIGGERS.breacherBoots.duration;
     }
+    if (prop.kind === 'door') doorKick(state, prop);
   }
   if (hp === 0 && prop.kind === 'crate' && state.crateSalvage < 4 && state.gems.length < 192) {
     const roll = hash4(state.worldSeed, Math.round(prop.rect.x0), Math.round(prop.rect.y0), state.wave);
@@ -101,6 +124,18 @@ export function damageProp(state: GameState, prop: Destructible, damage: number,
       state.gems.push({ x: (prop.rect.x0 + prop.rect.x1) / 2, y: (prop.rect.y0 + prop.rect.y1) / 2, radius: 5, scrap, xp: 0 });
     }
   }
+}
+
+/** Whether (x, y) lies inside any building room (cutaway interiors; open sites have no rooms). */
+export function indoors(state: GameState, x: number, y: number): boolean {
+  for (const s of worldOf(state).cellAt(x, y).structures) {
+    if (!s.rooms.length || x < s.bounds.x0 || x > s.bounds.x1 || y < s.bounds.y0 || y > s.bounds.y1) continue;
+    for (const room of s.rooms) {
+      const r = room.rect;
+      if (x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -515,8 +550,10 @@ export function spawnWaveFeatures(state: GameState): void {
   const world = worldOf(state);
   const px = state.player.x, py = state.player.y;
   const pcx = Math.floor(px / CELL), pcy = Math.floor(py / CELL);
-  const c0 = Math.floor((px - 900) / CELL), c1 = Math.floor((px + 900) / CELL);
-  const r0 = Math.floor((py - 900) / CELL), r1 = Math.floor((py + 900) / CELL);
+  // Breach & Clear reaches further so more buildings get stocked.
+  const reach = state.waveModifier === 'breach_clear' ? 1500 : 900;
+  const c0 = Math.floor((px - reach) / CELL), c1 = Math.floor((px + reach) / CELL);
+  const r0 = Math.floor((py - reach) / CELL), r1 = Math.floor((py + reach) / CELL);
   const structures: Structure[] = [];
   for (let cy = r0; cy <= r1; cy++) {
     for (let cx = c0; cx <= c1; cx++) {
@@ -557,11 +594,14 @@ function relicTierForWave(wave: number, rareBonus: number, roll: number): Tier {
   const inset = 54;
   const rareBonus = relicBonus(state.player.relics, 'salvage_scanner')?.rareBonus ?? 0;
   let relicPlaced = false;
-  for (let si = 0; si < structures.length && state.pickups.length < MAX_WAVE_PICKUPS; si++) {
+  // Breach & Clear stocks every room of the nearest buildings.
+  const breach = state.waveModifier === 'breach_clear';
+  const pickupCap = breach ? SCENARIO.breachPickups : MAX_WAVE_PICKUPS;
+  for (let si = 0; si < structures.length && state.pickups.length < pickupCap; si++) {
     const s = structures[si];
     let placedInBuilding = 0;
-    const perBuilding = Math.min(2, s.rooms.length);
-    for (let ri = 0; ri < s.rooms.length && placedInBuilding < perBuilding && state.pickups.length < MAX_WAVE_PICKUPS; ri++) {
+    const perBuilding = breach ? s.rooms.length : Math.min(2, s.rooms.length);
+    for (let ri = 0; ri < s.rooms.length && placedInBuilding < perBuilding && state.pickups.length < pickupCap; ri++) {
       const room = s.rooms[(ri + state.wave) % s.rooms.length];
       const r = room.rect;
       const w = r.x1 - r.x0 - inset * 2, h = r.y1 - r.y0 - inset * 2;
@@ -641,6 +681,30 @@ function relicTierForWave(wave: number, rareBonus: number, roll: number): Tier {
       const ang = hash4(state.worldSeed, state.wave, attempt, 804) * Math.PI * 2;
       const dist = 140 + hash4(state.worldSeed, state.wave, attempt, 805) * 760;
       tryBarrel(px + Math.cos(ang) * dist, py + Math.sin(ang) * dist);
+    }
+  }
+
+  // 2b. Breach & Clear: breakable loot crates across the rooms (Barrel entities flagged `crate`).
+  if (breach) {
+    let crates = 0;
+    for (let si = 0; si < structures.length && crates < SCENARIO.breachCrates; si++) {
+      const s = structures[si];
+      for (let ri = 0; ri < s.rooms.length && crates < SCENARIO.breachCrates; ri++) {
+        const r = s.rooms[ri].rect;
+        const w = r.x1 - r.x0 - 90, h = r.y1 - r.y0 - 90;
+        if (w < 20 || h < 20) continue;
+        // Up to two crates per room.
+        for (let attempt = 0, inRoom = 0; attempt < 16 && inRoom < 2 && crates < SCENARIO.breachCrates; attempt++) {
+          const x = r.x0 + 45 + hash4(state.worldSeed, state.wave, si * 59 + ri * 11 + attempt, 811) * w;
+          const y = r.y0 + 45 + hash4(state.worldSeed, state.wave, si * 59 + ri * 11 + attempt, 812) * h;
+          if (blocked(world, x, y, 24, true) || !navWalkable(world, x, y)) continue;
+          if (state.barrels.some(b => (b.x - x) ** 2 + (b.y - y) ** 2 < 90 ** 2)) continue;
+          if (state.pickups.some(p => (p.x - x) ** 2 + (p.y - y) ** 2 < 60 ** 2)) continue;
+          state.barrels.push({ id: state.wave * 100 + 50 + crates, x, y, radius: 14, hp: 30, maxHp: 30, fuse: 0, exploded: false, crate: true });
+          crates++;
+          inRoom++;
+        }
+      }
     }
   }
 

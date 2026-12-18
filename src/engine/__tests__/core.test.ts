@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { mulberry32 } from '../rng';
 import { worldFor } from '../worldgen';
 import { createGame, FIXED_DT, step } from '../sim';
+import { OPERATORS } from '../data/classes';
 
 import { SpatialHash } from '../spatial';
 import type { Enemy } from '../types';
@@ -26,7 +27,8 @@ it('walks freely along the open start street', () => {
   const s = createGame(); s.player.weapons = []; s.spawnClock = 1e9;
   const x = s.player.x;
   for (let t = 0; t < 1 / FIXED_DT; t++) step(s, { move: { x: 1, y: 0 } });
-  expect(s.player.x).toBeCloseTo(x + 240, 0);
+  // The default Pointman operator moves 10% faster than the 240 base.
+  expect(s.player.x).toBeCloseTo(x + 240 * OPERATORS.pointman.speedScale, 0);
 });
 it('separates coincident bodies and applies contact damage', () => {
   const s = createGame(); s.enemies.push(contact(worldFor(1).start.x, worldFor(1).start.y));

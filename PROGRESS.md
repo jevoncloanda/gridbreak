@@ -447,3 +447,60 @@ Verification: typecheck, 18 Vitest tests, the production build, and both Playwri
   - `npx vitest run --reporter=dot` passed **141 tests in 17 files**. The new `gold.test.ts` (24 tests) covers Phase 2, boss HP and knockback, Mortar Chief salvos, craters, push and escorts, the Breacher front shield and chained charge, the Packmaster tether and mixed escorts, the Twin bond, all 3 weapons, all 5 trigger items, Recon marking and medal conditions. The save tests cover `badges` and volume migration.
   - `npx playwright test --reporter=list` passed **23 tests**, with the portrait-only test skipped on desktop. New checks cover the Medals drawer (open, close, Esc, zero scroll), the Pause sliders persisting to the save, new-arsenal and trigger-item cards fitting the 8/8 Armory with unbroken labels, relic chip icons, and medals plus the toast on Victory. Worst frame work was 1.6 ms at wave start and 2.0 ms on Dusk.
 - **dist/:** **43 files totaling 385,397 bytes** (376.4 KiB). Vite reports 216.96 kB of JS (75.18 kB gzip) and 34.89 kB of CSS (8.02 kB gzip). `public/assets/pack/` (36 sprites plus `License.txt`) and `wrangler.jsonc` are unchanged, and no dependencies were added.
+
+### Radial Dusk vision, animated fire, wave scenarios, Operator Classes and weapon damage breakdown
+
+- **Radial Dusk** (`src/engine/vision.ts`, `src/render/lighting.ts`):
+  - **Darkness:** the rotating flashlight cone is gone. A quarter-resolution darkness buffer at **0.86** opacity is cut by a feathered 360° vision disc. The disc is solid out to about 308 units, half lit at about **340**, and fades out by 395.
+  - **Light pockets:** Thermite patches, burning craters, fusing barrels, explosion scorches, an active Supply Flare, relic rings, player muzzle flashes and enemy muzzle flashes each cut a soft hole in the darkness. An enemy that fires stays revealed for 0.6 s (`Enemy.revealed`).
+  - **Telegraphs:** Marksman lasers, mortar and grenade rings and charge lanes are redrawn above the darkness.
+  - **Auto-aim:** during Dusk, weapons, MP5 ricochets and turrets only lock onto enemies the player can see (`canSee`): inside the vision radius, inside a light pocket, or recently revealed.
+  - **Bonus:** Dusk kills pay **+15% Salvage and XP**.
+- **Animated fire** (`drawBurn` in `sprites.ts`, `Effects.fire`). Thermite patches and Mortar craters are drawn with layered fills and dashed strokes, with no `shadowBlur`, gradients or per-frame allocations:
+  - an irregular 12-point char footprint;
+  - 7 flame tongues (5 on craters), each in three layers (deep red-orange, amber, pale yellow) that flicker on deterministic `Math.sin` phases;
+  - a faint, broken, slowly crawling ember perimeter instead of the solid ring;
+  - pooled rising embers and grey smoke puffs, emitted from active patches each frame.
+- **Nine Endless scenarios** (Wave 11+ non-boss, `src/engine/data/twists.ts`). Each has a wave-start banner and a HUD pill:
+
+| Scenario | ID | Effect |
+|---|---|---|
+| Swarm Surge | `swarm_surge` | Lighter (0.78x HP), denser rushers and bombers |
+| Volatile Stockpile | `volatile_stockpile` | +6 red fuel barrels |
+| Dusk | `dusk` | Radial vision as above, fire lights the dark, +15% Salvage and XP |
+| Lockdown | `lockdown` | Heavy Shielders, Marksmen and Suppressors |
+| Artillery Barrage | `artillery` | Every 3-4 s, two telegraphed shells (68 radius, 1.45 s) land 110-470 units from the player on outdoor ground only; interiors are never targeted |
+| Breach & Clear | `breach_clear` | Doors take 2x damage to break; up to 8 loot crates (2 per room) that splinter into Salvage and count toward Door Kicker; up to 10 interior pickups with every room stocked, searching buildings 1,500 out instead of 900 |
+| Bounty Rush | `bounty_rush` | 35% of spawns are trait-tagged Elites (also on Wave 11); +25% Salvage |
+| Heavy Rain | `heavy_rain` | +9% regular enemy speed; 140 pooled slanted rain streaks, splash rings and an occasional soft lightning flash |
+| Smoke / Fog | `fog` | Pale haze (0.6) with drifting density over outdoor ground beyond a 430 vision circle; building interiors are cut fully clear, and auto-aim follows the same rule |
+
+  - Breach & Clear does not add door leaves: doorway geometry comes from worldgen and must keep its 180-unit width. Its "extra crates" are breakable loot crates (Barrel entities with the `crate` flag), and the axe smashes them too.
+- **Operator Classes** (`src/engine/data/classes.ts`): `createGame(seed, override, { operator })`; unknown values fall back to Pointman. The title shows a compact 3-pill selector beside Difficulty.
+
+| Class | ID | Effect |
+|---|---|---|
+| Pointman (default) | `pointman` | +10% move speed (264), -18% dash cooldown |
+| Breacher | `breacher` | +2 armor, +15% max HP (115), +15% damage on direct hits within 180, and a door kick that shoves enemies within 110 of the door (320 impulse, 0.35 s stagger) |
+| Marksman | `marksman` | +10% crit (15%), +18% weapon lock-on range and round travel |
+
+- **Weapon damage breakdown:** `GameState.damageByWeapon` records the HP each weapon archetype actually removed. Overkill on a dying target is not counted; Thermite burns, Riot Launcher splash and turret rounds are credited to their weapon. It resets every run. Victory and Run Over show one chip per archetype, with best tier, copy count, a compact total (`830`, `4.2k`, `12k`) and a bar scaled to the top weapon, sorted by damage.
+- **Crits and heavy kills:** yellow crit numbers pop from 1.6x back to 1x over 0.12 s with a 4.5 px dark outline. Kills of bosses, Brutes, Shielders, Suppressors, Elites and HVTs throw extra pooled debris and sparks away from the player; kill events now carry `elite`, `dirX` and `dirY`.
+- **`gridbreak_save_v1`:** adds `operator` (default `pointman`; unknown or corrupt values fall back to it).
+- **Test hook:** with `?testWaveDuration`, `?testScenario=<id>` forces a scenario on Wave 1 and lays a Thermite patch and a burning crater beside the player.
+- **Balance:**
+  - **Campaign:** with Pointman now the default, the 50-run Standard bot suite averaged wave **9.58**, with **26/50** Wave 10 wins and **50/50** runs past Wave 3.
+  - **Campaign shops:** late-shop buy-out surplus was **0/180 (0%)** on Standard and **4/140 (2.9%)** on Hardcore.
+  - **Endless (new run):** a new bot run through Waves 11-18 exercises all 9 scenarios with no non-finite state. It logged **44/75** Endless shops with a surplus. Endless shops are outside the < 10% guardrail (which covers Waves 6-10), and with the scenario bonuses turned off the same sample logged **40/76**, so the surplus comes from Endless itself rather than from these bonuses.
+- **Verification:**
+  - `npx tsc --noEmit` and `npm run build` passed.
+  - `npx vitest run --reporter=dot`: **159 tests in 18 files** passed. The new `scenarios.test.ts` (16 tests) covers:
+    - the Dusk aim cap: unlit targets blocked; lit, fire-pocket and muzzle-flash targets allowed;
+    - the Dusk bonus;
+    - all 9 scenarios rolling, with checks for Artillery outdoor-only shells, Breach & Clear doors, crates and loot, Bounty Rush elites and pay, Heavy Rain speed, and Fog outdoor versus indoor visibility;
+    - all 3 classes, including bot campaigns for each;
+    - damage tracking and reset.
+
+    The save tests cover `operator` migration.
+  - `npx playwright test --reporter=list` passed **31 tests**, with the portrait-only test skipped on desktop. New checks cover Operator persistence across a reload (Breacher's 115 HP shows on the HUD), damage readouts on the Run Breakdown, and Dusk, Fog, Heavy Rain and Artillery scenes with fire FX. Worst frame work was 0.8 ms at wave start, 1.0 ms on the legacy Dusk test, and 1.6 / 2.2 / 1.5 / 1.5 ms on the Dusk / Fog / Rain / Artillery scenes.
+- **dist/:** **43 files totaling 398,644 bytes** (389.3 KiB). Vite reports 228.42 kB of JS (79.22 kB gzip) and 36.68 kB of CSS (8.36 kB gzip). `public/assets/pack/` and `wrangler.jsonc` are unchanged, and no dependencies were added.

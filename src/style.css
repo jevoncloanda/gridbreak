@@ -1047,3 +1047,38 @@ button > .button-label + .cost { margin-inline-start: .3rem; }
 @media (prefers-reduced-motion: reduce) {
   .badge-toast { animation: none; }
 }
+
+/* ---------- Operator Classes and weapon damage breakdown ---------- */
+
+.choice-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: .6rem; min-width: 0; }
+.operator-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.choice.pill { padding: .45rem .5rem; border-radius: .5rem; }
+.choice.pill .choice-name { font-size: .84rem; }
+.choice.pill .choice-role { font-size: .66rem; }
+.operator-breacher:has(input:checked) { border-color: #c8673a; background: color-mix(in srgb, #c8673a 14%, var(--raised)); box-shadow: inset 0 0 0 1px #c8673a; }
+.operator-marksman:has(input:checked) { border-color: #86a9c6; background: color-mix(in srgb, #86a9c6 14%, var(--raised)); box-shadow: inset 0 0 0 1px #86a9c6; }
+
+.kit-weapon { height: auto; min-height: 1.9rem; padding-right: .45rem; }
+.kit-info { display: grid; gap: .12rem; min-width: 2.6rem; }
+.kit-dmg { font-size: .7rem; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--ink); line-height: 1; }
+.kit-bar { position: relative; display: block; width: 2.6rem; height: 4px; border-radius: 2px; background: #ffffff14; overflow: hidden; }
+.kit-bar::after { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--share, 0) * 100%); border-radius: 2px; background: var(--weapon, var(--accent)); }
+
+@media (max-width: 680px) {
+  .choice-row { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 520px) {
+  .choice-row { gap: .45rem; }
+  .choice.pill { padding: .3rem .4rem; }
+  .choice.pill .choice-name { font-size: .74rem; }
+  .choice.pill .choice-role, .difficulty-choices .choice-role { font-size: .58rem; line-height: 1.2; }
+  .kit-weapon { min-height: 1.5rem; padding-block: .05rem; }
+  .run-breakdown { margin-top: .25rem; }
+  .run-kit { margin-top: .25rem; gap: .22rem; }
+  .menu-dead > header > h1, .menu-victory > header > h1 { margin-block: 0 .15rem; }
+  .menu-dead > .panel-actions, .menu-victory > .panel-actions { margin-top: .4rem; }
+  .run-breakdown > div { padding-block: .22rem; }
+  .kit-info { min-width: 2.2rem; gap: .08rem; }
+  .kit-dmg { font-size: .62rem; }
+  .kit-bar { width: 2.2rem; height: 3px; }
+}

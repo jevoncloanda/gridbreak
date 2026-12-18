@@ -1,4 +1,4 @@
-import type { FrameEvent, Vec, WeaponId } from '../engine/types';
+import type { FrameEvent, Hazard, Vec, WeaponId } from '../engine/types';
 
 /** Warm tracer tints per firearm; the riot launcher's less-lethal rounds read cool. */
 const COLORS: Record<WeaponId, string> = {
@@ -19,7 +19,8 @@ export const PLAYER_FLASH_ID = -1;
 const DECAL_CAPACITY = 360;
 
 interface Timed { life: number; duration: number }
-interface Particle extends Timed, Vec { vx: number; vy: number; size: number; color: string; shape: 'square' | 'splinter' | 'spark' | 'dust' }
+interface Particle extends Timed, Vec { vx: number; vy: number; size: number; color: string; shape: 'square' | 'splinter' | 'spark' | 'dust' | 'smoke' }
+const HEAVY_KILLS = new Set<string>(['apex', 'brute', 'shielder', 'suppressor']);
 interface DamageNumber extends Timed, Vec { text: string; crit: boolean }
 interface Trace extends Timed, Vec {
   endX: number; endY: number;
@@ -123,6 +124,12 @@ export class Effects {
         case 'kill': {
           const apex = event.kind === 'apex';
           this.burst(event.x, event.y, apex ? GOLD : '#8f3a30', apex ? 34 : 11, apex ? 240 : 125);
+          if (apex || event.elite || HEAVY_KILLS.has(event.kind)) {
+            // Heavy kills: debris and sparks thrown away from the shooter.
+            const vx = (event.dirX ?? 0) * 150, vy = (event.dirY ?? 0) * 150;
+            this.burst(event.x, event.y, '#6b5642', apex ? 16 : 9, 170, vx, vy, 'splinter');
+            this.burst(event.x, event.y, '#ffe9a8', apex ? 14 : 7, 230, vx * 1.4, vy * 1.4, 'spark');
+          }
           // Do not stamp a dark oval scuff under regular enemy kills; dropped Salvage spawns at the
           // same coordinate and a persistent decal looks like a lingering shadow after collection.
           if (apex) this.decal('scuff', event.x, event.y, 30);
@@ -214,6 +221,27 @@ export class Effects {
           break;
       }
     }
+  }
+
+  /** Pooled rising embers and smoke puffs from active Thermite patches and burning craters; once per frame. */
+  fire(hazards: readonly Hazard[], dt: number): void {
+    if (dt <= 0) return;
+    for (const h of hazards) {
+      if ((h.kind !== 'thermite' && h.kind !== 'scorch') || h.timer <= 0.1) continue;
+      const scale = h.kind === 'thermite' ? 1 : 0.6;
+      if (Math.random() < 14 * scale * dt) this.rise(h, '#ffcf5a', 2, 'spark', -70, 0.9);
+      if (Math.random() < 6 * scale * dt) this.rise(h, '#ff7a2e', 1.6, 'spark', -50, 0.7);
+      if (Math.random() < 3.5 * scale * dt) this.rise(h, '#47474c', 6, 'smoke', -26, 1.4);
+    }
+  }
+
+  private rise(h: Hazard, color: string, size: number, shape: Particle['shape'], vy: number, life: number): void {
+    const p = this.particles.take(life * (0.7 + Math.random() * 0.5));
+    if (!p) return;
+    const a = Math.random() * TAU, d = Math.random() * h.radius * 0.65;
+    p.x = h.x + Math.cos(a) * d; p.y = h.y + Math.sin(a) * d;
+    p.vx = (Math.random() - 0.5) * 24; p.vy = vy * (0.7 + Math.random() * 0.6);
+    p.size = size; p.color = color; p.shape = shape;
   }
 
   update(dt: number): void {
@@ -377,7 +405,12 @@ export class Effects {
       ctx.globalAlpha = alpha * fade;
       ctx.fillStyle = p.color;
       const size = p.size * (0.4 + 0.6 * fade);
-      if (p.shape === 'dust') {
+      if (p.shape === 'smoke') {
+        ctx.globalAlpha *= 0.32;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * (2.4 - fade * 1.4), 0, TAU);
+        ctx.fill();
+      } else if (p.shape === 'dust') {
         ctx.globalAlpha *= 0.54;
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.size * (2.6 - fade), 0, TAU);
@@ -404,6 +437,20 @@ export class Effects {
       const next = n.crit ? 'bold 19px monospace' : 'bold 13px monospace';
       if (next !== font) ctx.font = font = next;
       ctx.fillStyle = n.crit ? GOLD : WHITE;
+      if (n.crit) {
+        // Crits pop: a quick overshoot from 1.6x back to 1x over the first 0.12 s, with a bolder outline.
+        const age = n.duration - n.life;
+        const pop = age < 0.12 ? 1 + 0.6 * (1 - age / 0.12) : 1;
+        ctx.save();
+        ctx.translate(n.x, n.y);
+        ctx.scale(pop, pop);
+        ctx.lineWidth = 4.5;
+        ctx.strokeStyle = '#2a1404';
+        ctx.strokeText(n.text, 0, 0);
+        ctx.fillText(n.text, 0, 0);
+        ctx.restore();
+        continue;
+      }
       ctx.strokeText(n.text, n.x, n.y);
       ctx.fillText(n.text, n.x, n.y);
     }

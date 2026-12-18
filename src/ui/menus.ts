@@ -1,9 +1,10 @@
 import { bossMilestoneLabel } from '../engine/data/bosses';
 import { BADGES, type BadgeId } from '../engine/data/badges';
+import { OPERATOR_IDS, OPERATORS } from '../engine/data/classes';
 import { DIFFICULTIES, STARTING_WEAPONS, type StartingWeapon } from '../engine/data/difficulty';
 import { RELIC_TIER_COLOR, RELICS } from '../engine/data/relics';
 import { WEAPONS } from '../engine/data/weapons';
-import type { Difficulty, GameState, RelicId, Tier } from '../engine/types';
+import type { Difficulty, GameState, OperatorClass, RelicId, Tier, WeaponId } from '../engine/types';
 import { WEAPON_COLOR } from '../render/sprites';
 import { runScore, type SaveData } from '../storage/save';
 import { gunArt } from './gun-art';
@@ -21,7 +22,7 @@ type Actions = {
   clearSeed: () => void;
   /** Post-run: a new random seed, or the run's own seed again. */
   playAgain: () => void; replay: () => void;
-  loadout: (choice: { weapon: StartingWeapon } | { difficulty: Difficulty }) => void;
+  loadout: (choice: { weapon: StartingWeapon } | { difficulty: Difficulty } | { operator: OperatorClass }) => void;
   /** Pause sliders: live while dragging, `commit` once released so the save is written once. */
   volume: (bus: 'sfx' | 'music', value: number, commit: boolean) => void;
 };
@@ -56,7 +57,13 @@ const LOADOUTS: Record<StartingWeapon, { name: string; role: string }> = {
 };
 const DIFFICULTY_ROLE: Record<Difficulty, string> = {
   standard: 'The intended campaign',
-  hardcore: '+35% enemy HP, +20% spawns and Salvage per wave',
+  hardcore: '+35% HP, +20% spawns',
+};
+/** Short pill captions; the full summary is the pill's tooltip. */
+const OPERATOR_ROLE: Record<OperatorClass, string> = {
+  pointman: '+10% speed, fast dash',
+  breacher: '+armor, +15% HP, close dmg',
+  marksman: '+10% crit, +18% range',
 };
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -106,7 +113,18 @@ function loadoutPicker(save: SaveData, actions: Actions): HTMLElement {
     choice.classList.add(`difficulty-${id}`);
     difficulty.append(choice);
   }
-  form.append(weapons, difficulty);
+  // Operator Class: a compact 3-pill segmented selector beside Difficulty.
+  const operator = el('fieldset', 'choice-group operator-choices');
+  operator.append(el('legend', undefined, 'Operator'));
+  for (const id of OPERATOR_IDS) {
+    const choice = option('operator', id, OPERATORS[id].name, OPERATOR_ROLE[id], save.operator === id, null, () => actions.loadout({ operator: id }));
+    choice.classList.add('pill', `operator-${id}`);
+    choice.title = OPERATORS[id].role;
+    operator.append(choice);
+  }
+  const row = el('div', 'choice-row');
+  row.append(difficulty, operator);
+  form.append(weapons, row);
   return form;
 }
 
@@ -143,17 +161,40 @@ function seedBar(save: SaveData, seed: SeedInfo, button: (key: ButtonAction, lab
   return bar;
 }
 
+/** Compact damage total: 830, 4.2k, 12k, 1.3M. */
+export function formatDamage(value: number): string {
+  const n = Math.max(0, Math.round(value));
+  if (n < 1000) return String(n);
+  if (n < 10_000) return `${(n / 1000).toFixed(1)}k`;
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
 function runKit(state: GameState): HTMLElement {
   const kit = el('div', 'run-kit');
   const weapons = el('div', 'kit-weapons');
-  weapons.setAttribute('aria-label', 'Equipped weapons');
+  weapons.setAttribute('aria-label', 'Equipped weapons and damage dealt');
+  // One chip per archetype (best tier, copy count), with its share of the run's damage.
+  const kinds = new Map<WeaponId, { tier: Tier; count: number }>();
   for (const { kind, tier } of state.player.weapons) {
+    const entry = kinds.get(kind);
+    if (entry) { entry.count++; entry.tier = Math.max(entry.tier, tier) as Tier; } else kinds.set(kind, { tier, count: 1 });
+  }
+  const damage = (kind: WeaponId) => state.damageByWeapon[kind] ?? 0;
+  const top = Math.max(1, ...[...kinds.keys()].map(damage));
+  const ordered = [...kinds.entries()].sort((a, b) => damage(b[0]) - damage(a[0]));
+  for (const [kind, { tier, count }] of ordered) {
     const chip = el('span', `kit-weapon tier-${tier}`);
     chip.style.setProperty('--weapon', WEAPON_COLOR[kind]);
-    chip.title = `${WEAPONS[kind][tier].name} Tier ${tier}`;
+    const dealt = damage(kind);
+    chip.title = `${WEAPONS[kind][tier].name} Tier ${tier}${count > 1 ? ` x${count}` : ''}: ${Math.round(dealt)} damage`;
     const art = el('span', 'kit-gun');
     art.innerHTML = gunArt(kind, tier);
-    chip.append(art, el('span', 'kit-tier', `T${tier}`));
+    const info = el('span', 'kit-info');
+    const bar = el('span', 'kit-bar');
+    bar.style.setProperty('--share', String(Math.max(0.04, dealt / top)));
+    info.append(el('span', 'kit-dmg', formatDamage(dealt)), bar);
+    chip.append(art, el('span', 'kit-tier', `T${tier}${count > 1 ? `×${count}` : ''}`), info);
     weapons.append(chip);
   }
   const row = el('div', 'kit-row');

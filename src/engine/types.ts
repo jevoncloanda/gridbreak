@@ -9,7 +9,9 @@ export interface Weapon { kind: WeaponId; tier: Tier; cooldown: number; burst?: 
 export type RelicId = 'sling' | 'kevlar_rig' | 'reflex_chip' | 'salvage_scanner' | 'ap_ammo' | 'auto_injector' | 'recon_uplink';
 export type BossArchetype = 'juggernaut' | 'breacher' | 'mortar_chief' | 'packmaster' | 'twin_enforcers';
 export type BossModifier = 'armored' | 'hasted' | 'incendiary' | 'reinforced';
-export type WaveModifier = 'swarm_surge' | 'volatile_stockpile' | 'dusk' | 'lockdown';
+export type WaveModifier = 'swarm_surge' | 'volatile_stockpile' | 'dusk' | 'lockdown'
+  | 'artillery' | 'breach_clear' | 'bounty_rush' | 'heavy_rain' | 'fog';
+export type OperatorClass = 'pointman' | 'breacher' | 'marksman';
 export type EliteTrait = 'armored' | 'hasted' | 'reactive' | 'regenerating';
 export type ObjectiveKind = 'hvt' | 'supply_flare';
 export interface WaveObjective { kind: ObjectiveKind; x: number; y: number; timer: number; maxTimer: number; completed: boolean; targetId?: number }
@@ -41,18 +43,21 @@ export interface Enemy extends Body {
   bonded?: boolean; tether?: number; escortOf?: number;
   /** Recon Uplink mark and Flashbang stagger, in seconds remaining. */
   marked?: number; stun?: number;
+  /** Seconds a muzzle flash keeps this enemy visible (and targetable) in the dark. */
+  revealed?: number;
 }
 export interface Projectile extends Body { velocity: Vec; damage: number; life: number; pierce: number; slow: number; hostile: boolean; hit: number[]; weapon?: WeaponId }
 export interface Gem extends Body { scrap: number; xp: number }
 export type PickupKind = 'medkit' | 'overclock' | 'salvage_cache' | 'supply_crate' | 'relic';
 export interface Pickup extends Body { id: number; kind: PickupKind; relic?: RelicId; tier?: Tier }
-export interface Barrel extends Body { id: number; hp: number; maxHp: number; fuse: number; exploded: boolean }
+/** Red fuel barrels explode; Breach & Clear loot crates (`crate`) splinter and drop Salvage. */
+export interface Barrel extends Body { id: number; hp: number; maxHp: number; fuse: number; exploded: boolean; crate?: boolean }
 export type HazardKind = 'mortar' | 'rally' | 'grenade' | 'heal' | 'scorch' | 'thermite' | 'flash' | 'push';
 /**
  * Ground effects. `scorch` (Mortar Chief craters) burns the player and `thermite` burns enemies,
  * both at `damage` per second. A `mortar` with `scorch` leaves a crater when it lands.
  */
-export interface Hazard extends Body { id: number; kind: HazardKind; timer: number; maxTimer: number; damage: number; scorch?: boolean; clock?: number }
+export interface Hazard extends Body { id: number; kind: HazardKind; timer: number; maxTimer: number; damage: number; scorch?: boolean; clock?: number; source?: WeaponId }
 /** A deployed Auto-Turret Rig sentry. */
 export interface Turret extends Vec { id: number; slot: number; tier: Tier; life: number; clock: number; angle: number }
 export type Offer = { kind: 'weapon'; weapon: WeaponId; tier: Tier; price: number } | { kind: 'item'; item: ItemId; price: number };
@@ -68,6 +73,11 @@ export interface GameState {
   wave: number; time: number; spawnClock: number; nextId: number; won: boolean; bossDefeated: boolean; bossSpawned?: boolean;
   waveModifier?: WaveModifier; objective?: WaveObjective;
   difficulty: Difficulty; kills: number;
+  operator: OperatorClass;
+  /** Damage dealt this run per weapon archetype, for the Run Breakdown. */
+  damageByWeapon: Partial<Record<WeaponId, number>>;
+  /** Artillery Barrage shell countdown. */
+  artilleryClock: number;
   /** Highest boss wave defeated this run (0 for none); see `bossMilestoneLabel`. */
   bestBossWave: number;
   /** Every boss wave defeated this run, in order (badges read archetypes from these). */
@@ -86,7 +96,7 @@ export interface ItemDefinition { name: string; price: number; stats: Partial<St
 
 export type FrameEvent =
   | { type: 'hit'; id: number; x: number; y: number; damage: number; crit: boolean }
-  | { type: 'kill'; kind: EnemyId; x: number; y: number }
+  | { type: 'kill'; kind: EnemyId; x: number; y: number; elite?: boolean; dirX?: number; dirY?: number }
   | { type: 'dash'; x: number; y: number; heading: Vec }
   | { type: 'hurt'; damage: number }
   | { type: 'fire'; weapon: WeaponId; x: number; y: number; slot?: number; angle?: number }

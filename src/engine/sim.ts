@@ -7,12 +7,14 @@ import { ITEM_TRIGGERS } from './data/items';
 import { ENEMIES, CHARGE_TELEGRAPH, GRENADE_FUSE, MARKSMAN_LOCK, SPAWN_TELEGRAPH } from "./data/enemies";
 import { DIFFICULTIES, isDifficulty, isStartingWeapon, type StartingWeapon } from './data/difficulty';
 import { BASE_WEAPON_LIMIT, MARK_DURATION, MAX_WEAPON_LIMIT, RECON_INTERVAL, RECON_RANGE, RELIC_IDS, relicBonus, RELICS } from './data/relics';
-import { ELITE_TRAITS, modifiedRoster } from './data/twists';
+import { ARTILLERY_INTERVAL, ELITE_TRAITS, modifiedRoster, SCENARIO } from './data/twists';
 import { CAMPAIGN_WAVES, waveDefinition, waveScrapScale, type WaveDefinition } from "./data/waves";
 import { openShop } from "./shop";
-import { chaseDirection, cullStragglers, lineBlocked, resolveWorld, spawnPoint, spawnWaveFeatures, worldOf } from './world';
-import { worldFor } from './worldgen';
-import type { Body, Difficulty, Enemy, EnemyId, GameState, InputSnapshot, RelicId, Tier, Vec } from "./types";
+import { blocked, chaseDirection, cullStragglers, indoors, lineBlocked, resolveWorld, spawnPoint, spawnWaveFeatures, worldOf } from './world';
+import { hash4, worldFor } from './worldgen';
+import { isOperatorClass, OPERATORS } from './data/classes';
+import { REVEAL_TIME } from './vision';
+import type { Body, Difficulty, Enemy, EnemyId, GameState, InputSnapshot, OperatorClass, RelicId, Tier, Vec } from "./types";
 import { mulberry32 } from './rng';
 
 export const FIXED_DT = 1 / 60;
@@ -22,20 +24,23 @@ export const OVERCLOCK_DURATION = 7;
 /** Seconds before a mortar lands when its incoming whistle cue fires. */
 export const WHISTLE_LEAD = 0.45;
 
-export interface RunSetup { weapon?: StartingWeapon; difficulty?: Difficulty }
+export interface RunSetup { weapon?: StartingWeapon; difficulty?: Difficulty; operator?: OperatorClass }
 
-/** Unknown weapons or difficulties (for example from an old save) fall back to Pulse on Standard. */
+/** Unknown weapons, difficulties or operators (for example from an old save) fall back to Pulse, Standard and Pointman. */
 export function createGame(seed = 1, waveDurationOverride?: number, setup: RunSetup = {}): GameState {
   const weapon = isStartingWeapon(setup.weapon) ? setup.weapon : 'pulse';
   const difficulty = isDifficulty(setup.difficulty) ? setup.difficulty : 'standard';
+  const operator = isOperatorClass(setup.operator) ? setup.operator : 'pointman';
+  const op = OPERATORS[operator];
   // The run seed also seeds the world, so a given seed always plays the same map.
   const worldSeed = seed >>> 0;
   const start = worldFor(worldSeed).start;
+  const maxHp = Math.round(100 * op.maxHpScale);
   const state: GameState = {
     rng: mulberry32(seed), worldSeed,
     player: {
-      x: start.x, y: start.y, radius: 14, hp: 100,
-      stats: { maxHp: 100, speed: 240, armor: 0, dodge: 0, crit: 0.05, damage: 1, haste: 1, regen: 0 },
+      x: start.x, y: start.y, radius: 14, hp: maxHp,
+      stats: { maxHp, speed: 240 * op.speedScale, armor: op.armor, dodge: 0, crit: 0.05 + op.crit, damage: 1, haste: 1, regen: 0 },
       dashTime: 0, dashCooldown: 0, overclockTime: 0, shield: 0, maxWeaponSlots: BASE_WEAPON_LIMIT,
       heading: { x: 1, y: 0 }, weapons: [{ kind: weapon, tier: 1, cooldown: 0 }], items: [], relics: {},
       scrap: 0, xp: 0, level: 1,
@@ -44,6 +49,7 @@ export function createGame(seed = 1, waveDurationOverride?: number, setup: RunSe
     shop: { slots: [], locked: false, rerolls: 0, repairs: 0, overcharges: 0, picks: [], pendingLevels: 0 },
     phase: 'wave', waveDurationOverride, wave: 1, time: 0, spawnClock: 0, nextId: 1, won: false, bossDefeated: false,
     bossSpawned: false, difficulty, kills: 0, bestBossWave: 0, bossWaves: [], propsBroken: 0, turrets: [], reconClock: 0,
+    operator, damageByWeapon: {}, artilleryClock: ARTILLERY_INTERVAL,
   };
   spawnWaveFeatures(state);
   return state;
@@ -123,7 +129,7 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
   if (input.dash && p.dashCooldown === 0) {
     const dashTrim = relicBonus(p.relics, 'reflex_chip')?.dashTrim ?? 0;
     p.dashTime = DASH_DURATION;
-    p.dashCooldown = DASH_COOLDOWN * (1 - dashTrim);
+    p.dashCooldown = DASH_COOLDOWN * (1 - dashTrim) * OPERATORS[state.operator].dashScale;
     state.events?.push({ type: 'dash', x: p.x, y: p.y, heading: { ...p.heading } });
     if (p.items.includes('flashbang_belt')) flashbang(state, p.x - p.heading.x * 30, p.y - p.heading.y * 30);
   }
@@ -167,6 +173,7 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
   p.overclockTime = Math.max(0, p.overclockTime - dt - 1e-12);
   if (p.breachTime) p.breachTime = Math.max(0, p.breachTime - dt);
   if (p.adrenalineClock) p.adrenalineClock = Math.max(0, p.adrenalineClock - dt);
+  if (state.waveModifier === 'artillery' && state.time < duration) tickArtillery(state, dt);
   const bossWave = isBossWave(state.wave);
   if (!p.hp) state.phase = 'dead';
   else if (state.time >= duration && (!bossWave || state.bossDefeated)) finishWave(state);
@@ -174,6 +181,28 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
 }
 
 export const ENTITY_LIMITS = { enemies: 96, projectiles: 512, gems: 192 } as const;
+
+const shellAt: Vec = { x: 0, y: 0 };
+/**
+ * Artillery Barrage: every 3-4 s, two stray shells land on outdoor ground near the player
+ * with the usual mortar telegraph. Interiors are never targeted, so buildings are cover.
+ */
+export function tickArtillery(s: GameState, dt: number): void {
+  s.artilleryClock -= dt;
+  if (s.artilleryClock > 0) return;
+  const salvo = s.nextId;
+  s.artilleryClock = ARTILLERY_INTERVAL + hash4(s.worldSeed, s.wave, salvo, 951);
+  const world = worldOf(s), wave = waveDefinition(s.wave);
+  let placed = 0;
+  for (let attempt = 0; attempt < 10 && placed < 2 && s.hazards.length < MAX_HAZARDS; attempt++) {
+    const a = hash4(s.worldSeed, salvo, attempt, 952) * Math.PI * 2;
+    const d = 110 + hash4(s.worldSeed, salvo, attempt, 953) * 360;
+    shellAt.x = s.player.x + Math.cos(a) * d; shellAt.y = s.player.y + Math.sin(a) * d;
+    if (indoors(s, shellAt.x, shellAt.y) || blocked(world, shellAt.x, shellAt.y, 20, false)) continue;
+    s.hazards.push({ id: s.nextId++, kind: 'mortar', x: shellAt.x, y: shellAt.y, radius: 68, timer: 1.45, maxTimer: 1.45, damage: 16 * wave.damageScale });
+    placed++;
+  }
+}
 
 function spawn(state: GameState, kind: EnemyId, x: number, y: number, wave: WaveDefinition): Enemy | undefined {
   if (state.enemies.length >= ENTITY_LIMITS.enemies) return undefined;
@@ -185,8 +214,11 @@ function spawn(state: GameState, kind: EnemyId, x: number, y: number, wave: Wave
     damage: def.damage * wave.damageScale, speed: def.speed, spawnTime: SPAWN_TELEGRAPH,
     slow: 0, impulse: { x: 0, y: 0 }, chargeHeading: { x: 0, y: 0 }, actionTime: 1.4, chargeTime: 0, chargeTell: 0,
   };
-  // Wave 12+ occasional Trait-Tagged Elite (~12% on standard enemies).
-  if (state.wave >= 12 && kind !== 'apex' && state.rng.next() < 0.12) {
+  // Heavy Rain: packs move a little faster under cover of the downpour.
+  if (state.waveModifier === 'heavy_rain' && kind !== 'apex') e.speed *= SCENARIO.rainSpeed;
+  // Wave 12+ occasional Trait-Tagged Elite (~12% on standard enemies); Bounty Rush raises it to 35%.
+  const bounty = state.waveModifier === 'bounty_rush';
+  if ((state.wave >= 12 || bounty) && kind !== 'apex' && state.rng.next() < (bounty ? SCENARIO.bountyElite : 0.12)) {
     const trait = ELITE_TRAITS[Math.floor(state.rng.next() * ELITE_TRAITS.length)];
     e.eliteTrait = trait;
     if (trait === 'armored') { e.hp *= 1.45; e.maxHp = e.hp; }
@@ -368,6 +400,7 @@ function tickEnemies(s: GameState, dt: number): void {
     if (e.hp <= 0) continue;
     if (e.spawnTime > 0) { e.spawnTime = Math.max(0, e.spawnTime - dt); continue; }
     if (e.marked) e.marked = Math.max(0, e.marked - dt);
+    if (e.revealed) e.revealed = Math.max(0, e.revealed - dt);
     let stunned = false;
     if (e.stun) { e.stun = Math.max(0, e.stun - dt); stunned = e.stun > 0; }
     if (e.eliteTrait === 'regenerating' && e.maxHp && e.hp < e.maxHp) {
@@ -439,6 +472,7 @@ function tickEnemies(s: GameState, dt: number): void {
           e.laserTime = Math.max(0, (e.laserTime ?? 0) - dt);
           if (e.laserTime === 0) {
             e.actionTime = 2.4;
+            e.revealed = REVEAL_TIME;
             if (s.projectiles.length < ENTITY_LIMITS.projectiles) {
               s.projectiles.push({
                 x: e.x, y: e.y, radius: 4.5,
@@ -457,6 +491,7 @@ function tickEnemies(s: GameState, dt: number): void {
     } else if (e.kind === 'grenadier') {
       if (dist < 460 && e.actionTime <= 0) {
         e.actionTime = 3.1;
+        e.revealed = REVEAL_TIME;
         s.hazards.push({
           id: s.nextId++, kind: 'grenade',
           x: p.x, y: p.y, radius: 68, timer: GRENADE_FUSE, maxTimer: GRENADE_FUSE, damage: e.damage,
@@ -482,6 +517,7 @@ function tickEnemies(s: GameState, dt: number): void {
           e.burstLeft = (e.burstLeft ?? 1) - 1;
           e.burstClock = 0.11;
           if (sight && s.projectiles.length < ENTITY_LIMITS.projectiles) {
+            e.revealed = REVEAL_TIME;
             const spread = (s.rng.next() - 0.5) * 0.12;
             const a = Math.atan2(aim.y, aim.x) + spread;
             s.projectiles.push({
@@ -533,6 +569,7 @@ function tickEnemies(s: GameState, dt: number): void {
         const sweep = e.kind === 'apex' && e.phase2 && e.bossArchetype === 'juggernaut';
         e.actionTime = (e.kind === 'apex' ? (sweep ? 0.7 : 0.85) : 1.7) * cdScale;
         const base = Math.atan2(aim.y, aim.x) + (sweep ? Math.sin(s.time * 2.6) * 0.14 : 0);
+        e.revealed = REVEAL_TIME;
         for (const offset of sweep ? [-0.17, 0, 0.17] : [0]) {
           if (s.projectiles.length >= ENTITY_LIMITS.projectiles) break;
           const a = base + offset;
@@ -652,15 +689,23 @@ function collectDrops(s: GameState, dt: number): void {
   for (let i = 0; i < initial; i++) {
     const e = s.enemies[i];
     if (e.hp > 0) { s.enemies[alive++] = e; continue; }
-    s.events?.push({ type: 'kill', kind: e.kind, x: e.x, y: e.y });
+    if (s.events) {
+      // Direction away from the player, for directional debris on heavy kills.
+      const kx = e.x - p.x, ky = e.y - p.y, kd = Math.hypot(kx, ky) || 1;
+      s.events.push({ type: 'kill', kind: e.kind, x: e.x, y: e.y, elite: Boolean(e.eliteTrait || e.isHvt), dirX: kx / kd, dirY: ky / kd });
+    }
     s.kills++;
     adrenalineHeal(s);
     const def = ENEMIES[e.kind];
     const eliteBonusScrap = e.eliteTrait ? 2 : 0;
     const eliteBonusXp = e.eliteTrait ? 3 : 0;
-    const scrap = killScrap(s, e.kind) + eliteBonusScrap;
-    if (s.gems.length < ENTITY_LIMITS.gems) s.gems.push({ x: e.x, y: e.y, radius: 5, scrap, xp: def.xp + eliteBonusXp });
-    else reward(s, scrap, def.xp + eliteBonusXp);
+    // Dusk pays +15% Salvage and XP for fighting blind; Bounty Rush pays +25% Salvage.
+    const scrapBonus = s.waveModifier === 'dusk' ? SCENARIO.duskBonus : s.waveModifier === 'bounty_rush' ? SCENARIO.bountyScrap : 1;
+    const xpBonus = s.waveModifier === 'dusk' ? SCENARIO.duskBonus : 1;
+    const scrap = Math.round((killScrap(s, e.kind) + eliteBonusScrap) * scrapBonus);
+    const xp = Math.round((def.xp + eliteBonusXp) * xpBonus);
+    if (s.gems.length < ENTITY_LIMITS.gems) s.gems.push({ x: e.x, y: e.y, radius: 5, scrap, xp });
+    else reward(s, scrap, xp);
     if (e.kind === 'apex') (bossKills ??= []).push(e);
     if (e.kind === 'splitter') (splitters ??= []).push(e);
     if (e.kind === 'bomber' || e.eliteTrait === 'reactive') (blasters ??= []).push(e);

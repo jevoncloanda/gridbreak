@@ -28,6 +28,13 @@ describe('save migration', () => {
     expect(parseSave(JSON.stringify({ badges: ['__proto__', 42, null, 'twin_slayer'] })).badges).toEqual(['twin_slayer']);
   });
 
+  it('restores a saved Operator Class and falls back to Pointman', () => {
+    expect(parseSave(JSON.stringify({ highScore: 5 })).operator).toBe('pointman');
+    expect(parseSave(JSON.stringify({ operator: 'marksman' })).operator).toBe('marksman');
+    expect(parseSave(JSON.stringify({ operator: 'breacher' })).operator).toBe('breacher');
+    for (const operator of ['sniper', 7, null, '__proto__']) expect(parseSave(JSON.stringify({ operator })).operator).toBe('pointman');
+  });
+
   it('unlocks a badge once and reports only new ones', () => {
     const save = defaultSave();
     expect(unlockBadges(save, ['full_kit'])).toEqual(['full_kit']);
@@ -39,7 +46,7 @@ describe('save migration', () => {
     const legacy = { highScore: 900, bestWave: 11, muted: false, shake: true, runs: 4, victories: 1, kills: 300,
       bestWaveByDifficulty: { standard: 11, hardcore: 3 }, weapon: 'arc', difficulty: 'standard' };
     const save = parseSave(JSON.stringify(legacy));
-    expect(save).toEqual({ ...legacy, bestBoss: { standard: 0, hardcore: 0 }, dailyBest: null, badges: [], sfxVolume: 0.8, musicVolume: 0.45 });
+    expect(save).toEqual({ ...legacy, bestBoss: { standard: 0, hardcore: 0 }, dailyBest: null, badges: [], sfxVolume: 0.8, musicVolume: 0.45, operator: 'pointman' });
   });
 
   it('drops corrupt boss and Daily records without throwing', () => {

@@ -928,34 +928,75 @@ export function drawPickup(ctx: Context, item: Pickup, time: number): void {
   ctx.restore();
 }
 
-/** Burning crater (Mortar Chief scorch) or Thermite patch: charred floor, ember ring and drifting sparks. */
+const EMBER_DASH = [5, 9] as const;
+const NO_DASH: number[] = [];
+const FLAME_LAYERS = [
+  { color: '#b93a16', scale: 1, alpha: 0.85 },
+  { color: '#f08a1c', scale: 0.68, alpha: 0.92 },
+  { color: '#ffe48a', scale: 0.36, alpha: 0.95 },
+] as const;
+
+/** One teardrop flame tongue rising from (x, y), `h` tall and `w` wide at its base. */
+function flameTongue(ctx: Context, x: number, y: number, w: number, h: number, sway: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x - w, y);
+  ctx.quadraticCurveTo(x - w * 0.9, y - h * 0.55, x + sway, y - h);
+  ctx.quadraticCurveTo(x + w * 0.9, y - h * 0.55, x + w, y);
+  ctx.quadraticCurveTo(x, y + w * 0.6, x - w, y);
+  ctx.fill();
+}
+
+/**
+ * Burning crater (Mortar Chief scorch) or Thermite patch: an irregular char footprint,
+ * 5-7 layered flame tongues flickering on deterministic phases, and a faint broken ember
+ * perimeter marking the damage area. Embers and smoke are pooled particles in Effects.
+ */
 function drawBurn(ctx: Context, hazard: Hazard, time: number, progress: number): void {
   const r = hazard.radius;
-  const fade = Math.min(1, (1 - progress) * 3);
+  // Flare up over the first 0.2 s, die down over the last third.
+  const fade = Math.min(1, (1 - progress) * 3, 0.2 + (hazard.maxTimer - hazard.timer) * 4);
   const hot = hazard.kind === 'thermite';
-  ctx.globalAlpha *= fade;
-  ring(ctx, 0, 0, r);
-  ctx.fillStyle = hot ? 'rgba(255, 112, 32, 0.2)' : 'rgba(40, 22, 16, 0.42)';
-  ctx.fill();
-  ring(ctx, 0, 0, r * 0.62);
-  ctx.fillStyle = hot ? 'rgba(255, 196, 80, 0.2)' : 'rgba(255, 96, 40, 0.16)';
-  ctx.fill();
-  const flicker = 0.6 + 0.4 * Math.sin(time * 13 + hazard.id);
-  ring(ctx, 0, 0, r);
-  ctx.lineWidth = 2.4;
-  ctx.strokeStyle = hot ? `rgba(255, 150, 60, ${0.55 + flicker * 0.4})` : `rgba(255, 110, 50, ${0.45 + flicker * 0.4})`;
-  ctx.stroke();
-  // Seven embers on fixed spokes, rising and fading on their own phase.
-  for (let i = 0; i < 7; i++) {
-    const a = i * 0.898 + hazard.id * 1.7;
-    const phase = (time * 0.9 + i * 0.37) % 1;
-    const d = r * (0.2 + ((i * 0.618) % 0.7));
-    const x = Math.cos(a) * d, y = Math.sin(a) * d - phase * 14;
-    ctx.globalAlpha = fade * (1 - phase);
-    ctx.fillStyle = i % 2 ? '#ffd27a' : '#ff7a2e';
-    ctx.fillRect(x - 1.2, y - 1.2, 2.4, 2.4);
+  const base = ctx.globalAlpha;
+  ctx.globalAlpha = base * fade;
+  // Char footprint: a lumpy dark polygon from hashed radii.
+  ctx.beginPath();
+  for (let i = 0; i < 12; i++) {
+    const a = i * TAU / 12;
+    const k = 0.82 + 0.22 * Math.abs(Math.sin(hazard.id * 12.9898 + i * 78.233));
+    const x = Math.cos(a) * r * k, y = Math.sin(a) * r * k * 0.92;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
   }
-  ctx.globalAlpha = 1;
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(22, 16, 12, 0.58)';
+  ctx.fill();
+  ring(ctx, 0, 0, r * 0.55);
+  ctx.fillStyle = hot ? 'rgba(255, 120, 40, 0.22)' : 'rgba(255, 90, 40, 0.16)';
+  ctx.fill();
+  // Layered flames: deep red-orange outer, amber mid, pale yellow core.
+  const tongues = hot ? 7 : 5;
+  const height = r * (hot ? 0.5 : 0.36);
+  for (const layer of FLAME_LAYERS) {
+    ctx.fillStyle = layer.color;
+    ctx.globalAlpha = base * fade * layer.alpha;
+    for (let i = 0; i < tongues; i++) {
+      const seed = hazard.id * 1.7 + i * 2.39;
+      const a = seed % TAU, d = r * (0.12 + ((i * 0.618 + hazard.id * 0.13) % 0.5));
+      const flicker = 0.72 + 0.28 * Math.sin(time * (8 + (i % 3)) + seed);
+      const x = Math.cos(a) * d, y = Math.sin(a) * d * 0.9 + 4;
+      const h = height * flicker * layer.scale * (0.75 + (i % 3) * 0.15);
+      flameTongue(ctx, x, y, r * 0.11 * layer.scale + 2, h, Math.sin(time * 5 + seed) * 3 * layer.scale);
+    }
+  }
+  // Faint broken ember perimeter: the hitbox reads without looking like a debug circle.
+  ctx.globalAlpha = base * fade * (0.35 + 0.15 * Math.sin(time * 6 + hazard.id));
+  ring(ctx, 0, 0, r);
+  ctx.setLineDash(EMBER_DASH as unknown as number[]);
+  ctx.lineDashOffset = -time * 8;
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = hot ? '#ffb15a' : '#ff8a4a';
+  ctx.stroke();
+  ctx.setLineDash(NO_DASH);
+  ctx.globalAlpha = base;
 }
 
 /** Draws Mortar/Grenade impact rings, Packmaster rally pulses, and Medic heal pulses. */
@@ -1016,6 +1057,38 @@ export function drawHazard(ctx: Context, hazard: Hazard, time: number): void {
 }
 
 /** Procedural tactical gear overlays for the 6 new enemy archetypes plus Elite/HVT chevrons. */
+/** Marksman lock-on sightline, drawn from the enemy's local origin. */
+function drawLaser(ctx: Context, enemy: Enemy): void {
+  if (enemy.kind !== 'marksman' || !(enemy.laserTime ?? 0) || !enemy.laserHeading) return;
+  // Crisp red laser sightline locking onto player while LOS holds.
+  const lockProgress = 1 - Math.min(1, (enemy.laserTime ?? 0) / MARKSMAN_LOCK);
+  const lx = enemy.laserHeading.x * 560, ly = enemy.laserHeading.y * 560;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(lx, ly);
+  ctx.lineWidth = 1.6 + lockProgress * 1.4;
+  ctx.strokeStyle = `rgba(255, 52, 72, ${0.42 + lockProgress * 0.5})`;
+  ctx.stroke();
+}
+
+/**
+ * Attack telegraphs redrawn above the Dusk darkness or Fog haze: Marksman lasers, mortar and
+ * grenade impact rings, and charge lanes, so no hit lands unseen.
+ */
+export function drawTelegraphs(ctx: Context, state: { hazards: readonly Hazard[]; enemies: readonly Enemy[] }, time: number): void {
+  for (const h of state.hazards) if (h.kind === 'mortar' || h.kind === 'grenade') drawHazard(ctx, h, time);
+  for (const e of state.enemies) {
+    if (e.hp <= 0 || e.spawnTime > 0) continue;
+    if (e.chargeTell > 0) drawWarning(ctx, e, time);
+    if (e.kind === 'marksman' && (e.laserTime ?? 0) > 0) {
+      ctx.save();
+      ctx.translate(e.x, e.y);
+      drawLaser(ctx, e);
+      ctx.restore();
+    }
+  }
+}
+
 export function drawEnemyGear(ctx: Context, enemy: Enemy, angle: number, time: number): void {
   const { kind, x, y, radius } = enemy;
   const hasOverlay = kind === 'shielder' || kind === 'marksman' || kind === 'grenadier'
@@ -1025,17 +1098,7 @@ export function drawEnemyGear(ctx: Context, enemy: Enemy, angle: number, time: n
 
   ctx.save();
   ctx.translate(x, y);
-  if (kind === 'marksman' && (enemy.laserTime ?? 0) > 0 && enemy.laserHeading) {
-    // Crisp red laser sightline locking onto player while LOS holds.
-    const lockProgress = 1 - Math.min(1, (enemy.laserTime ?? 0) / MARKSMAN_LOCK);
-    const lx = enemy.laserHeading.x * 560, ly = enemy.laserHeading.y * 560;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(lx, ly);
-    ctx.lineWidth = 1.6 + lockProgress * 1.4;
-    ctx.strokeStyle = `rgba(255, 52, 72, ${0.42 + lockProgress * 0.5})`;
-    ctx.stroke();
-  }
+  drawLaser(ctx, enemy);
 
   ctx.rotate(angle);
   switch (kind) {
