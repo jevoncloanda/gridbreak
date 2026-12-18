@@ -3,7 +3,7 @@ import { WEAPONS } from './data/weapons';
 import type { GameState, ItemId, Offer, Stats, Tier, Weapon, WeaponId } from './types';
 
 const SLOT_COUNT = 4;
-const WEAPON_LIMIT = 6;
+export const WEAPON_LIMIT = 6;
 const itemIds = Object.keys(ITEMS) as ItemId[];
 const weaponIds = Object.keys(WEAPONS) as WeaponId[];
 const nextTier = { 1: 2, 2: 3, 3: 4 } as const;
@@ -88,10 +88,18 @@ export function chooseUpgrade(state: GameState, index: number): boolean {
   return true;
 }
 
-export function buyOffer(state: GameState, index: number): boolean {
+/** Whether the current offer is affordable and can fit or merge into the loadout. */
+export function canBuyOffer(state: GameState, index: number): boolean {
   if (state.phase !== 'shop' || !Number.isInteger(index)) return false;
   const offer = state.shop.slots[index];
   if (!offer || state.player.scrap < offer.price) return false;
+  if (offer.kind === 'item' || state.player.weapons.length < WEAPON_LIMIT) return true;
+  return offer.tier < 4 && state.player.weapons.some(w => w.kind === offer.weapon && w.tier === offer.tier);
+}
+
+export function buyOffer(state: GameState, index: number): boolean {
+  if (!canBuyOffer(state, index)) return false;
+  const offer = state.shop.slots[index]!;
   if (offer.kind === 'item') applyItem(state, offer.item);
   else if (!addWeapon(state.player.weapons, offer.weapon, offer.tier)) return false;
   state.player.scrap -= offer.price;

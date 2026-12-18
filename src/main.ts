@@ -1,0 +1,91 @@
+import './style.css';
+import './ui/touch.css';
+import { continueEndless, createGame, FIXED_DT, step } from './engine/sim';
+import { ArenaCanvas } from './render/canvas';
+import { loadSave, writeSave } from './storage/save';
+import { Hud } from './ui/hud';
+import { showMenu } from './ui/menus';
+import { showShop } from './ui/shop-ui';
+import { TouchControls } from './ui/touch';
+
+const modal = document.querySelector<HTMLElement>('#modal')!;
+const hudRoot = document.querySelector<HTMLElement>('#hud')!;
+const canvas = new ArenaCanvas(document.querySelector<HTMLCanvasElement>('#arena')!);
+const requestedDuration = Number(new URLSearchParams(location.search).get('testWaveDuration'));
+const override = Number.isFinite(requestedDuration) && requestedDuration > 0 ? requestedDuration : undefined;
+const save = loadSave();
+let state = createGame(1, override);
+let title = true, paused = false, dash = false, accumulator = 0;
+let last = performance.now();
+const keys = new Set<string>();
+const touch = new TouchControls(document.querySelector<HTMLElement>('#touch')!, () => { dash = true; });
+const hud = new Hud(hudRoot, { pause: togglePause, mute });
+function clearInput() { keys.clear(); touch.reset(); dash = false; accumulator = 0; }
+function running() { return !title && !paused && state.phase === 'wave'; }
+function restart() {
+  state = createGame(Math.random() * 0x100000000 >>> 0, override);
+  title = false;
+  paused = false;
+  refresh();
+}
+function togglePause() {
+  if (title || state.phase !== 'wave') return;
+  paused = !paused;
+  refresh();
+}
+function mute() { save.muted = !save.muted; writeSave(save); refresh(); }
+function refresh() {
+  clearInput();
+  const active = running();
+  touch.setActive(active);
+  hudRoot.hidden = title || (!active && !paused);
+  modal.hidden = active;
+  hud.update(state, save.muted);
+  if (active) { modal.replaceChildren(); return; }
+  if (!title && !paused && state.phase === 'shop') { showShop(modal, state, refresh, () => {}); return; }
+  const view = title ? 'title' : paused ? 'pause' : state.phase === 'victory' ? 'victory' : 'dead';
+  showMenu(modal, view, state, save, {
+    play: restart, resume: togglePause, restart, mute,
+    shake: () => { save.shake = !save.shake; writeSave(save); refresh(); },
+    endless: () => { continueEndless(state); refresh(); },
+  });
+}
+const movement = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'];
+const dashKeys = ['Space', 'ShiftLeft', 'ShiftRight'];
+window.addEventListener('keydown', e => {
+  if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) { togglePause(); return; }
+  if (!running() || (!movement.includes(e.code) && !dashKeys.includes(e.code))) return;
+  if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return;
+  e.preventDefault();
+  if (dashKeys.includes(e.code) && !e.repeat) dash = true;
+  keys.add(e.code);
+});
+window.addEventListener('keyup', e => keys.delete(e.code));
+window.addEventListener('blur', () => { if (running()) togglePause(); else clearInput(); });
+const press = (a: string, b: string) => Number(keys.has(a) || keys.has(b));
+function frame(now: number) {
+  const elapsed = Math.min(0.1, Math.max(0, (now - last) / 1000));
+  last = now;
+  if (running()) {
+    accumulator += elapsed;
+    while (accumulator >= FIXED_DT && running()) {
+      accumulator -= FIXED_DT;
+      step(state, { move: {
+        x: press('KeyD', 'ArrowRight') - press('KeyA', 'ArrowLeft') + touch.move.x,
+        y: press('KeyS', 'ArrowDown') - press('KeyW', 'ArrowUp') + touch.move.y,
+      }, dash });
+      dash = false;
+      if (state.phase !== 'wave') {
+        save.highScore = Math.max(save.highScore, state.wave * 100 + state.player.level * 25 + state.player.scrap);
+        save.bestWave = Math.max(save.bestWave, state.wave);
+        writeSave(save);
+        refresh();
+      }
+    }
+    hud.update(state, save.muted);
+  }
+  canvas.draw(state, elapsed);
+  requestAnimationFrame(frame);
+}
+refresh();
+requestAnimationFrame(frame);

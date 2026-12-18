@@ -9,12 +9,12 @@ export const ARENA = { width: 1600, height: 1200 } as const;
 export const FIXED_DT = 1 / 60;
 export const DASH_DURATION = 0.18;
 export const DASH_COOLDOWN = 2.5;
-export function createGame(seed = 1): GameState {
+export function createGame(seed = 1, waveDurationOverride?: number): GameState {
   return { rng: mulberry32(seed), player: { x: 800, y: 600, radius: 14, hp: 100,
     stats: { maxHp: 100, speed: 240, armor: 0, dodge: 0, crit: 0.05, damage: 1, haste: 1, regen: 0 },
     dashTime: 0, dashCooldown: 0, heading: { x: 1, y: 0 }, weapons: [{ kind: 'pulse', tier: 1, cooldown: 0 }], scrap: 0, xp: 0, level: 1 },
     enemies: [], projectiles: [], gems: [], shop: { slots: [], locked: false, rerolls: 0, picks: [], pendingLevels: 0 },
-    phase: 'wave', wave: 1, time: 0, spawnClock: 0, nextId: 1, won: false, bossDefeated: false };
+    phase: 'wave', waveDurationOverride, wave: 1, time: 0, spawnClock: 0, nextId: 1, won: false, bossDefeated: false };
 }
 export function clampBody(b: Body): void {
   b.x = Math.max(b.radius, Math.min(ARENA.width - b.radius, b.x));
@@ -29,6 +29,7 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
   if (state.phase !== 'wave' || !Number.isFinite(dt) || dt <= 0) return;
   state.time += dt;
   const wave = waveDefinition(state.wave);
+  const duration = state.waveDurationOverride ?? wave.duration;
   spawnWave(state, wave, dt);
   const p = state.player;
   const length = Math.sqrt(input.move.x ** 2 + input.move.y ** 2);
@@ -57,8 +58,8 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
   p.dashTime = Math.max(0, p.dashTime - dt - 1e-12);
   p.dashCooldown = Math.max(0, p.dashCooldown - dt - 1e-12);
   if (!p.hp) state.phase = 'dead';
-  else if (state.time >= wave.duration && (state.wave !== CAMPAIGN_WAVES || state.bossDefeated)) finishWave(state);
-  else if (state.wave === CAMPAIGN_WAVES && state.time >= wave.duration + 25) state.phase = "dead";
+  else if (state.time >= duration && (state.wave !== CAMPAIGN_WAVES || state.bossDefeated)) finishWave(state);
+  else if (state.wave === CAMPAIGN_WAVES && state.time >= duration + 25) state.phase = "dead";
 }
 
 export const ENTITY_LIMITS = { enemies: 96, projectiles: 512, gems: 192 } as const;

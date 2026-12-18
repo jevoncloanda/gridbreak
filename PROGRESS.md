@@ -1,6 +1,6 @@
 # GRIDBREAK progress
 
-Scope: headless engine only. The supplied SPEC.md ends at the architecture tree; gameplay details not specified there or in the task brief are initial balance defaults.
+Original engine scope: The supplied SPEC.md ends at the architecture tree; gameplay details not specified there or in the task brief are initial balance defaults.
 
 - Phase 1: strict Vite/TypeScript scaffold, deterministic movement, dash and core contacts. Typecheck and 5 core tests passed.
 - Phase 2: combat, content, economy, and headless campaign complete. Typecheck and 18 tests across 4 files passed.
@@ -12,4 +12,7 @@ Scope: headless engine only. The supplied SPEC.md ends at the architecture tree;
 - `src/engine/types.ts`: `GameState`, `RunPhase`, `InputSnapshot`, `Vec`, `Body`, `Player`, `Stats`, `Weapon`, `WeaponId`, `Tier`, `Enemy`, `EnemyId`, `Projectile`, `Gem`, `Shop`, `Offer`, `ItemId`, `ItemDefinition`. Draw ground warnings from `Enemy.spawnTime` and charger warnings from `chargeTell` / `chargeHeading`.
 - `src/engine/data/`: `weapons.ts` → `WEAPONS`, `WeaponDefinition`; `items.ts` → `ITEMS`; `enemies.ts` → `ENEMIES`, `EnemyDefinition`, `SPAWN_TELEGRAPH`, `CHARGE_TELEGRAPH`; `waves.ts` → `WAVES`, `waveDefinition(wave)`, `WaveDefinition`, `CAMPAIGN_WAVES`. For the XP meter, the next threshold is `8 + 5 * player.level`.
 - Balance, seeds 1–50: average wave reached **10.00**, Wave 10 wins **50/50 (100%)**, past Wave 3 **50/50 (100%)**, **3.820 s** for the 50-run benchmark. Numeric state and entity counts were checked every tick. No enemy or weapon values needed retuning to pass the gate; runtime fixes removed duplicate contact indexing and reflection from per-tick checks. Initial pacing is 13–26.5 s per wave, with spawn interval 1.45–0.595 s; Apex Core has 950 base HP before Wave 10 scaling.
-- Wave 10 requires killing Apex Core; players get 25 extra seconds after the regular timer before a timeout loss (phase `dead` can therefore have HP remaining). Wave-end vacuum credits existing gems only; surviving enemies do not drop rewards on cleanup. `continueEndless` opens the Wave 10 victory shop, then `leaveShop` starts Wave 11 and retains the campaign win flag. No browser entry point, renderer, UI, audio, storage or Playwright work was started.
+- Wave 10 requires killing Apex Core; players get 25 extra seconds after the regular timer before a timeout loss (phase `dead` can therefore have HP remaining). Wave-end vacuum credits existing gems only; surviving enemies do not drop rewards on cleanup. `continueEndless` opens the Wave 10 victory shop, then `leaveShop` starts Wave 11 and retains the campaign win flag. This describes the Phase 2 baseline.
+
+
+- Phase 3: DPR canvas, responsive overlays, keyboard and touch, local saves, and fixed-step browser loop. Typecheck, 18 Vitest tests, and production build passed.

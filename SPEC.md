@@ -7,7 +7,7 @@ A fast, playable, single-player 2D top-down arena survivor (Brotato-style) built
 - **Language / Bundler:** TypeScript (`strict: true`), Vite (`base: './'` in `vite.config.ts` so `dist/` deploys cleanly to any root domain or subpath on Cloudflare Workers or Nginx/VPS).
 - **Rendering:** HTML5 Canvas 2D (no Pixi/Phaser/Three overhead).
 - **UI Overlay:** Lightweight semantic HTML + CSS (no heavy UI framework needed).
-- **Persistence:** Versioned `localStorage` (`vector_swarm_save_v1`) for high score, best wave, unlocked stats, and audio/visual settings.
+- **Persistence:** Versioned `localStorage` (`gridbreak_save_v1`) for high score, best wave, unlocked stats, and audio/visual settings.
 - **Testing:** `vitest` (unit tests + headless balance simulation) and `playwright` (E2E browser smoke test).
 
 ## 3. Architecture (Strict Separation)
