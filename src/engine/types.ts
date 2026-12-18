@@ -14,6 +14,15 @@ export type Offer = { kind: 'weapon'; weapon: WeaponId; tier: Tier; price: numbe
 export interface Shop { slots: (Offer | null)[]; locked: boolean; rerolls: number; picks: ItemId[]; pendingLevels: number }
 export interface InputSnapshot { move: Vec; dash?: boolean }
 export type RunPhase = 'wave' | 'shop' | 'victory' | 'dead';
-export interface GameState { rng: Random; player: Player; enemies: Enemy[]; projectiles: Projectile[]; gems: Gem[]; shop: Shop; phase: RunPhase; waveDurationOverride?: number; wave: number; time: number; spawnClock: number; nextId: number; won: boolean; bossDefeated: boolean }
+export interface GameState { rng: Random; player: Player; enemies: Enemy[]; projectiles: Projectile[]; gems: Gem[]; shop: Shop; phase: RunPhase; waveDurationOverride?: number; events?: FrameEvent[]; wave: number; time: number; spawnClock: number; nextId: number; won: boolean; bossDefeated: boolean }
 export type ItemId = 'plating' | 'thrusters' | 'shield' | 'phase' | 'scope' | 'amplifier' | 'capacitor' | 'repair' | 'overclock' | 'bulwark' | 'glassLens' | 'lightFrame';
 export interface ItemDefinition { name: string; price: number; stats: Partial<Stats> }
+
+export type FrameEvent =
+  | { type: 'hit'; id: number; x: number; y: number; damage: number; crit: boolean }
+  | { type: 'kill'; kind: EnemyId; x: number; y: number }
+  | { type: 'dash'; x: number; y: number; heading: Vec }
+  | { type: 'hurt'; damage: number }
+  | { type: 'fire'; weapon: WeaponId; x: number; y: number }
+  | { type: 'beam'; weapon: WeaponId; from: Vec; to: Vec }
+  | { type: 'scrap' | 'level' | 'boss' };

@@ -16,3 +16,5 @@ Original engine scope: The supplied SPEC.md ends at the architecture tree; gamep
 
 
 - Phase 3: DPR canvas, responsive overlays, keyboard and touch, local saves, and fixed-step browser loop. Typecheck, 18 Vitest tests, and production build passed.
+
+- Phase 4: opt-in per-tick combat events, pooled effects, screen shake and hit-stop, and gesture-unlocked procedural audio. Typecheck, 18 Vitest tests, and production build passed.

@@ -12,15 +12,17 @@ export function damagePlayer(state: GameState, damage: number, invulnerable = fa
   if (dodge > 0 && state.rng.next() < dodge) return 0;
   const loss = Math.min(p.hp, damage * 100 / (100 + Math.max(0, p.stats.armor)));
   p.hp -= loss;
+  state.events?.push({ type: 'hurt', damage: loss });
   return loss;
 }
 
 // Only friendly weapon shots need knockback; hostile shots use the base type.
-interface CombatProjectile extends Projectile { knockback?: number }
+interface CombatProjectile extends Projectile { knockback?: number; crit?: boolean }
 
 function active(e: Enemy): boolean { return e.hp > 0 && e.spawnTime <= 0; }
 
-function hit(e: Enemy, damage: number, slow: number, knockback: number, dx: number, dy: number): void {
+function hit(state: GameState, e: Enemy, damage: number, crit: boolean, slow: number, knockback: number, dx: number, dy: number): void {
+  state.events?.push({ type: 'hit', id: e.id, x: e.x, y: e.y, damage, crit });
   e.hp -= damage;
   e.slow = Math.max(slow, e.slow);
   if (knockback) {
@@ -86,13 +88,16 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
     if (!target) continue;
     w.cooldown = def.cooldown / Math.max(0.01, p.stats.haste);
     const crit = Math.max(0, Math.min(1, p.stats.crit));
-    const damage = def.damage * p.stats.damage * (crit > 0 && state.rng.next() < crit ? 2 : 1);
+    const critical = crit > 0 && state.rng.next() < crit;
+    const damage = def.damage * p.stats.damage * (critical ? 2 : 1);
+    state.events?.push({ type: 'fire', weapon: w.kind, x: p.x, y: p.y });
     if (!def.speed) {
       let from: Body = p;
       let next: Enemy | undefined = target;
       const visited: Enemy[] = [];
       for (let i = 0; next && i <= def.chains; i++) {
-        hit(next, damage, def.slow, def.knockback, next.x - from.x, next.y - from.y);
+        state.events?.push({ type: 'beam', weapon: w.kind, from: { x: from.x, y: from.y }, to: { x: next.x, y: next.y } });
+        hit(state, next, damage, critical, def.slow, def.knockback, next.x - from.x, next.y - from.y);
         visited.push(next);
         from = next;
         if (i < def.chains) next = nearest(grid, from, def.range, visited);
@@ -107,7 +112,7 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
         x: p.x, y: p.y, radius: 3,
         velocity: { x: Math.cos(angle) * def.speed, y: Math.sin(angle) * def.speed },
         damage, life: def.range / def.speed, pierce: def.pierce,
-        slow: def.slow, hostile: false, hit: [], knockback: def.knockback,
+        slow: def.slow, hostile: false, hit: [], crit: critical, knockback: def.knockback,
       };
       state.projectiles.push(shot);
     }
@@ -139,7 +144,7 @@ export function tickCombat(state: GameState, dt: number, invulnerable: boolean):
           }
         }
         if (!first) break;
-        hit(first, shot.damage, shot.slow, shot.knockback ?? 0, shot.velocity.x, shot.velocity.y);
+        hit(state, first, shot.damage, shot.crit ?? false, shot.slow, shot.knockback ?? 0, shot.velocity.x, shot.velocity.y);
         shot.hit.push(first.id);
         if (shot.pierce === 0) { spent = true; break; }
         shot.pierce--;

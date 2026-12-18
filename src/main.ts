@@ -1,6 +1,8 @@
 import './style.css';
 import './ui/touch.css';
 import { continueEndless, createGame, FIXED_DT, step } from './engine/sim';
+import { Synth } from './audio/synth';
+import { Effects } from './render/effects';
 import { ArenaCanvas } from './render/canvas';
 import { loadSave, writeSave } from './storage/save';
 import { Hud } from './ui/hud';
@@ -14,6 +16,11 @@ const canvas = new ArenaCanvas(document.querySelector<HTMLCanvasElement>('#arena
 const requestedDuration = Number(new URLSearchParams(location.search).get('testWaveDuration'));
 const override = Number.isFinite(requestedDuration) && requestedDuration > 0 ? requestedDuration : undefined;
 const save = loadSave();
+const synth = new Synth();
+const effects = new Effects();
+synth.setMuted(save.muted);
+window.addEventListener('pointerdown', () => synth.unlock());
+window.addEventListener('keydown', () => synth.unlock());
 let state = createGame(1, override);
 let title = true, paused = false, dash = false, accumulator = 0;
 let last = performance.now();
@@ -24,6 +31,9 @@ function clearInput() { keys.clear(); touch.reset(); dash = false; accumulator =
 function running() { return !title && !paused && state.phase === 'wave'; }
 function restart() {
   state = createGame(Math.random() * 0x100000000 >>> 0, override);
+  state.events = [];
+  effects.reset();
+  synth.reset();
   title = false;
   paused = false;
   refresh();
@@ -33,7 +43,7 @@ function togglePause() {
   paused = !paused;
   refresh();
 }
-function mute() { save.muted = !save.muted; writeSave(save); refresh(); }
+function mute() { save.muted = !save.muted; synth.setMuted(save.muted); writeSave(save); refresh(); }
 function refresh() {
   clearInput();
   const active = running();
@@ -42,7 +52,7 @@ function refresh() {
   modal.hidden = active;
   hud.update(state, save.muted);
   if (active) { modal.replaceChildren(); return; }
-  if (!title && !paused && state.phase === 'shop') { showShop(modal, state, refresh, () => {}); return; }
+  if (!title && !paused && state.phase === 'shop') { showShop(modal, state, refresh, () => synth.play('shop')); return; }
   const view = title ? 'title' : paused ? 'pause' : state.phase === 'victory' ? 'victory' : 'dead';
   showMenu(modal, view, state, save, {
     play: restart, resume: togglePause, restart, mute,
@@ -67,7 +77,9 @@ function frame(now: number) {
   const elapsed = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
   if (running()) {
-    accumulator += elapsed;
+    const stopped = Math.min(elapsed, effects.hitStop);
+    effects.hitStop -= stopped;
+    accumulator += elapsed - stopped;
     while (accumulator >= FIXED_DT && running()) {
       accumulator -= FIXED_DT;
       step(state, { move: {
@@ -75,6 +87,17 @@ function frame(now: number) {
         y: press('KeyS', 'ArrowDown') - press('KeyW', 'ArrowUp') + touch.move.y,
       }, dash });
       dash = false;
+      const events = state.events ?? [];
+      effects.consume(events, save.shake);
+      for (const event of events) {
+        switch (event.type) {
+          case 'fire': synth.play(event.weapon); break;
+          case 'hit': synth.play(event.crit ? 'crit' : 'hit'); break;
+          case 'hurt': if (event.damage >= 1) synth.play('hurt'); break;
+          case 'scrap': case 'dash': case 'level': case 'boss': synth.play(event.type); break;
+        }
+      }
+      if (effects.hitStop > 0) accumulator = 0;
       if (state.phase !== 'wave') {
         save.highScore = Math.max(save.highScore, state.wave * 100 + state.player.level * 25 + state.player.scrap);
         save.bestWave = Math.max(save.bestWave, state.wave);
@@ -84,7 +107,8 @@ function frame(now: number) {
     }
     hud.update(state, save.muted);
   }
-  canvas.draw(state, elapsed);
+  if (!paused) effects.update(elapsed);
+  canvas.draw(state, paused ? 0 : elapsed, save.shake ? effects.offset : undefined, effects.flash, ctx => effects.draw(ctx));
   requestAnimationFrame(frame);
 }
 refresh();

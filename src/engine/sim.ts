@@ -27,6 +27,7 @@ export function direction(x: number, y: number): Vec {
 /** Advance one fixed tick in place. */
 export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): void {
   if (state.phase !== 'wave' || !Number.isFinite(dt) || dt <= 0) return;
+  if (state.events) state.events.length = 0;
   state.time += dt;
   const wave = waveDefinition(state.wave);
   const duration = state.waveDurationOverride ?? wave.duration;
@@ -35,7 +36,10 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
   const length = Math.sqrt(input.move.x ** 2 + input.move.y ** 2);
   const move = length > 1 ? direction(input.move.x, input.move.y) : input.move;
   if (p.dashTime === 0 && length) p.heading = direction(move.x, move.y);
-  if (input.dash && p.dashCooldown === 0) { p.dashTime = DASH_DURATION; p.dashCooldown = DASH_COOLDOWN; }
+  if (input.dash && p.dashCooldown === 0) {
+    p.dashTime = DASH_DURATION; p.dashCooldown = DASH_COOLDOWN;
+    state.events?.push({ type: 'dash', x: p.x, y: p.y, heading: { ...p.heading } });
+  }
   const dash = Math.min(dt, p.dashTime);
   p.x += p.heading.x * 830 * dash + move.x * p.stats.speed * (dt - dash);
   p.y += p.heading.y * 830 * dash + move.y * p.stats.speed * (dt - dash);
@@ -72,8 +76,11 @@ function spawn(state: GameState, kind: EnemyId, x: number, y: number, wave: Wave
   clampBody(e); state.enemies.push(e);
 }
 function spawnWave(s: GameState, wave: WaveDefinition, dt: number): void {
-  if (s.wave === CAMPAIGN_WAVES && s.time === dt) spawn(s, 'apex', 800, 200, wave);
-  if (s.time >= wave.duration) return;
+  if (s.wave === CAMPAIGN_WAVES && s.time === dt) {
+    spawn(s, 'apex', 800, 200, wave);
+    s.events?.push({ type: 'boss' });
+  }
+  if (s.time >= (s.waveDurationOverride ?? wave.duration)) return;
   s.spawnClock -= dt;
   if (s.spawnClock > 0) return;
   s.spawnClock += wave.interval;
@@ -121,7 +128,8 @@ function tickEnemies(s: GameState, dt: number): void {
 function reward(s: GameState, scrap: number, xp: number): void {
   const p = s.player;
   p.scrap += scrap; p.xp += xp;
-  while (p.xp >= 8 + p.level * 5) { p.xp -= 8 + p.level * 5; p.level++; s.shop.pendingLevels++; }
+  if (scrap > 0) s.events?.push({ type: 'scrap' });
+  while (p.xp >= 8 + p.level * 5) { p.xp -= 8 + p.level * 5; p.level++; s.shop.pendingLevels++; s.events?.push({ type: 'level' }); }
 }
 function collectDrops(s: GameState, dt: number): void {
   const p = s.player;
@@ -132,6 +140,7 @@ function collectDrops(s: GameState, dt: number): void {
   for (let i = 0; i < initial; i++) {
     const e = s.enemies[i];
     if (e.hp > 0) { s.enemies[alive++] = e; continue; }
+    s.events?.push({ type: 'kill', kind: e.kind, x: e.x, y: e.y });
     const def = ENEMIES[e.kind];
     if (s.gems.length < ENTITY_LIMITS.gems) s.gems.push({ x: e.x, y: e.y, radius: 5, scrap: def.scrap, xp: def.xp });
     else reward(s, def.scrap, def.xp);
