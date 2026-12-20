@@ -52,8 +52,12 @@ const install = new PwaInstall();
 const scorches = effects.forEachScorch.bind(effects);
 synth.setMuted(save.muted);
 synth.setVolumes(save.sfxVolume, save.musicVolume);
-window.addEventListener('pointerdown', () => synth.unlock());
-window.addEventListener('keydown', () => synth.unlock());
+const unlockAudio = () => synth.unlock();
+for (const gesture of ['pointerdown', 'touchend', 'click', 'keydown'] as const) {
+  window.addEventListener(gesture, unlockAudio, { capture: true, passive: true });
+}
+document.addEventListener('visibilitychange', () => synth.recover());
+window.addEventListener('pageshow', () => synth.recover());
 let state = createGame(1, override);
 let title = true, paused = false, dash = false, accumulator = 0, loading = true;
 let tally: RunTally = { kills: 0, won: false };
