@@ -504,3 +504,30 @@ Verification: typecheck, 18 Vitest tests, the production build, and both Playwri
     The save tests cover `operator` migration.
   - `npx playwright test --reporter=list` passed **31 tests**, with the portrait-only test skipped on desktop. New checks cover Operator persistence across a reload (Breacher's 115 HP shows on the HUD), damage readouts on the Run Breakdown, and Dusk, Fog, Heavy Rain and Artillery scenes with fire FX. Worst frame work was 0.8 ms at wave start, 1.0 ms on the legacy Dusk test, and 1.6 / 2.2 / 1.5 / 1.5 ms on the Dusk / Fog / Rain / Artillery scenes.
 - **dist/:** **43 files totaling 398,644 bytes** (389.3 KiB). Vite reports 228.42 kB of JS (79.22 kB gzip) and 36.68 kB of CSS (8.36 kB gzip). `public/assets/pack/` and `wrangler.jsonc` are unchanged, and no dependencies were added.
+
+### Campaign pacing and wave clear
+
+Wave 1's 13-second timer came from the campaign formula `13 + i * 1.5` in `src/engine/data/waves.ts`, where `i` is the zero-based wave index. The simulation and HUD both consumed that duration directly.
+
+| Wave | Duration | Standard spawn interval |
+|---|---:|---:|
+| 1 | 25 s | 2.79 s |
+| 2 | 30 s | 2.80 s |
+| 3 | 35 s | 2.76 s |
+| 4 | 40 s | 2.66 s |
+| 5 | 44 s | 2.48 s |
+| 6 | 46 s | 2.19 s |
+| 7 | 48 s | 1.92 s |
+| 8 | 50 s | 1.67 s |
+| 9 | 52 s | 1.44 s |
+| 10 | 90 s | 0.85 s |
+| Endless non-boss | Existing ramp up to 50 s | Existing Endless curve |
+| Endless boss | 90 s | Existing Endless curve |
+
+- Waves 1–4 shorten the spawn interval by 8% in their final eight seconds. A campaign-only Salvage taper after Wave 4 offsets the extra recovery and looting time. The first pacing pass put Hardcore shop surplus at 22.4%.
+- The last five seconds pulse the HUD clock and play one quiet, limited tick per second. The pulse respects reduced motion and stops when paused.
+- Wave clear stops combat and draws remaining Salvage and XP gems to the player for 0.55 s before the Armory or Victory screen. A boss defeat stops combat immediately, and the 90-second boss deadline has no overtime. The guaranteed boss relic is awarded during the clear if it was still on the ground. Test wave overrides still control the timer and skip the clear animation.
+- All 50 Standard campaign runs reached Wave 4, with an average deepest wave of **9.96**, **47/50** Wave 10 wins, and **zero trapped bodies or non-finite states**. Campaign late-shop buy-out surplus was **1/198 (0.5%)** on Standard and **5/198 (2.5%)** on Hardcore. The separate Endless diagnostic saw all nine scenarios and measured 58/118 surplus shops.
+- TypeScript, Vitest (**161 tests across 18 files**), and the production build passed.
+- **dist/** contains **43 files totaling 399,729 bytes** (390.4 KiB). Vite reports 229.50 kB of JS (79.61 kB gzip) and 36.85 kB of CSS (8.41 kB gzip).
+- Playwright's bundled Chromium was unavailable in the sandbox. With the installed system Chromium and one worker, **33 browser checks passed** and the desktop run skipped the mobile-only portrait check. The 844×390 touch and 1280×720 desktop layouts passed. Worst measured frame work was **11.9 ms** against the 16 ms budget. The two-worker system Chromium run had two frame-time outliers, in touch Fog and desktop Artillery.

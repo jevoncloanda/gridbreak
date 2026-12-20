@@ -50,10 +50,11 @@ describe('tactical enemy roster and wave duration cap', () => {
     expect(has(16, 'suppressor')).toBe(true);
   });
 
-  it('caps Endless wave duration at or below 55 seconds', () => {
+  it('caps Endless non-boss waves at 50 seconds and gives bosses 90 seconds', () => {
     expect(ENDLESS_DURATION_CAP).toBeLessThanOrEqual(55);
     for (const w of [11, 15, 20, 30, 50, 100]) {
-      expect(waveDefinition(w).duration).toBeLessThanOrEqual(55);
+      if (w % 5 === 0) expect(waveDefinition(w).duration).toBe(90);
+      else expect(waveDefinition(w).duration).toBeLessThanOrEqual(50);
     }
   });
 });

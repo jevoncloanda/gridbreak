@@ -166,6 +166,7 @@ export function leaveShop(state: GameState): boolean {
   if (state.phase !== 'shop' || state.shop.pendingLevels > 0) return false;
   state.wave++;
   state.time = 0;
+  state.waveClearRemaining = undefined;
   state.spawnClock = 0;
   state.bossDefeated = false;
   state.bossSpawned = false;

@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { waveDefinition, WAVE_CLEAR_DURATION } from '../data/waves';
 import { runBot } from '../bot';
 import { continueEndless, createGame, ENTITY_LIMITS, step } from '../sim';
 import type { GameState } from '../types';
@@ -7,7 +8,7 @@ function finite(s: GameState): boolean {
   // Sum numeric fields to avoid reflection/allocations in the timed per-tick gate.
   // A NaN or either infinity makes the sum non-finite, even with mixed signs.
   const p = s.player, t = p.stats;
-  let sum = s.wave + s.time + s.spawnClock + s.nextId + p.x + p.y + p.radius + p.hp +
+  let sum = s.wave + s.time + s.spawnClock + s.nextId + (s.waveClearRemaining ?? 0) + p.x + p.y + p.radius + p.hp +
     p.dashTime + p.dashCooldown + p.heading.x + p.heading.y + p.scrap + p.xp + p.level +
     t.maxHp + t.speed + t.armor + t.dodge + t.crit + t.damage + t.haste + t.regen +
     s.shop.rerolls + s.shop.pendingLevels;
@@ -56,16 +57,53 @@ it('completes 50 deterministic campaign runs within balance bounds', () => {
   expect(pastThree).toBeGreaterThanOrEqual(40);
   expect(elapsed).toBeLessThan(15000);
 }, 20000);
-it('vacuums remaining scrap and XP at wave end', () => {
-  const s = createGame(); s.time = 13;
-  s.gems.push({ x: 50, y: 50, radius: 5, scrap: 12, xp: 20 });
-  step(s, { move: { x: 0, y: 0 } });
-  expect(s.phase).toBe('shop'); expect(s.player.scrap).toBe(12);
-  expect(s.gems).toHaveLength(0); expect(s.shop.pendingLevels).toBe(1);
+const still = { move: { x: 0, y: 0 } };
+
+it('uses the full campaign duration curve', () => {
+  expect(Array.from({ length: 10 }, (_, i) => waveDefinition(i + 1).duration))
+    .toEqual([25, 30, 35, 40, 44, 46, 48, 50, 52, 90]);
 });
-it('retains a campaign victory when opening the Endless shop', () => {
-  const s = createGame(); s.wave = 10; s.time = 27; s.bossDefeated = true;
-  step(s, { move: { x: 0, y: 0 } });
+
+it('clears combat and visibly vacuums remaining gems before the Armory', () => {
+  const s = createGame();
+  const gem = { x: s.player.x + 100, y: s.player.y, radius: 5, scrap: 12, xp: 20 };
+  s.gems.push(gem);
+  s.time = 24.99;
+  step(s, still);
+  expect(s.phase).toBe('wave');
+  expect(s.waveClearRemaining).toBe(WAVE_CLEAR_DURATION);
+  expect(s.enemies).toHaveLength(0);
+  expect(s.projectiles).toHaveLength(0);
+  expect(s.player.scrap).toBe(0);
+  step(s, still, 0.2);
+  expect(gem.x - s.player.x).toBeGreaterThan(0);
+  expect(gem.x - s.player.x).toBeLessThan(100);
+  step(s, still, 0.35);
+  expect(s.phase).toBe('shop');
+  expect(s.player.scrap).toBe(12);
+  expect(s.gems).toHaveLength(0);
+  expect(s.shop.pendingLevels).toBe(1);
+});
+
+it('emits one countdown cue for each of the last five seconds and respects the override', () => {
+  const s = createGame(1, 6);
+  s.events = [];
+  s.spawnClock = Infinity;
+  const cues: number[] = [];
+  for (let tick = 0; tick < 360; tick++) {
+    step(s, still);
+    if (s.events.some(event => event.type === 'countdown')) cues.push(Math.ceil(6 - s.time - 1e-9));
+  }
+  expect(cues).toEqual([5, 4, 3, 2, 1]);
+  expect(s.phase).toBe('shop');
+  expect(s.waveClearRemaining).toBeUndefined();
+});
+
+it('ends boss combat on defeat and retains the campaign victory when opening Endless', () => {
+  const s = createGame(); s.wave = 10; s.time = 12; s.bossDefeated = true;
+  step(s, still);
+  expect(s.waveClearRemaining).toBe(WAVE_CLEAR_DURATION);
+  step(s, still, WAVE_CLEAR_DURATION);
   expect(s.phase).toBe('victory'); expect(continueEndless(s)).toBe(true);
   expect(s.phase).toBe('shop'); expect(s.won).toBe(true);
 });

@@ -1,3 +1,4 @@
+import { CAMPAIGN_TIME_LIMIT } from './data/waves';
 import { createGame, direction, FIXED_DT, step, type RunSetup } from './sim';
 import { buyOffer, chooseUpgrade, leaveShop, overchargeCost, overchargeWeapon, repairHull } from './shop';
 import { blocked, worldOf } from './world';
@@ -113,7 +114,7 @@ export function botShop(s: GameState): void {
 export function runBot(seed: number, observe?: (state: GameState, tick: number) => void, setup?: RunSetup): GameState {
   const s = createGame(seed, undefined, setup);
   let input: InputSnapshot = { move: { x: 0, y: 0 } };
-  for (let tick = 0; tick < 60 * 300; tick++) {
+  for (let tick = 0; tick < Math.ceil(CAMPAIGN_TIME_LIMIT / FIXED_DT); tick++) {
     if (s.phase === 'shop') botShop(s);
     if (tick % 6 === 0) input = botInput(s);
     step(s, input, FIXED_DT);

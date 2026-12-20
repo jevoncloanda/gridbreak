@@ -70,6 +70,7 @@ describe('Phase 13 Special Relics & Weapon Slot Expansion', () => {
     s.player.hp = 40;
     s.time = 999;
     step(s, still, FIXED_DT);
+    step(s, still, 0.55);
     expect(s.phase).toBe('shop');
     expect(s.player.hp).toBeGreaterThan(40);
   });
@@ -134,6 +135,7 @@ describe('Phase 13 Unique Boss Roster & Endless Modifiers', () => {
 
   it('drops a guaranteed Tier 3-4 Special Relic (prioritizing Tactical Sling if < 8/8) on Wave 10+ boss defeat', () => {
     const s = startBossWave(10);
+    s.waveDurationOverride = undefined;
     const boss = s.enemies.find(e => e.kind === 'apex')!;
     boss.hp = 0;
     s.pickups.length = 0;

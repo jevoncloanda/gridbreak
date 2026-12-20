@@ -187,7 +187,7 @@ function refresh() {
   touch.setActive(active);
   hudRoot.hidden = title || (!active && !paused);
   modal.hidden = active;
-  hud.update(state, save.muted);
+  hud.update(state, save.muted, active);
   touch.update(state);
   const token = ++modalToken;
   if (active) {
@@ -273,7 +273,7 @@ function frame(now: number) {
             break;
           case 'hit': synth.play(event.crit ? 'crit' : 'hit'); break;
           case 'hurt': if (event.damage >= 1) synth.play('hurt'); break;
-          case 'scrap': case 'dash': case 'level': case 'boss': synth.play(event.type); break;
+          case 'scrap': case 'dash': case 'level': case 'boss': case 'countdown': synth.play(event.type); break;
           case 'pickup': synth.play(event.kind === 'relic' ? 'relic' : 'pickup'); break;
           case 'barrel_boom': synth.play('boom'); break;
           case 'impact': if (event.surface) synth.play(event.surface); break;

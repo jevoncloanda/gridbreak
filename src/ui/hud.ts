@@ -1,6 +1,5 @@
-import { isBossWave } from '../engine/data/bosses';
 import { WAVE_MODIFIERS } from '../engine/data/twists';
-import { waveDefinition } from '../engine/data/waves';
+import { COUNTDOWN_SECONDS, waveDefinition } from '../engine/data/waves';
 import { DASH_COOLDOWN, enemyMaxHp } from '../engine/sim';
 import type { GameState } from '../engine/types';
 import { landmarkAt } from '../engine/world';
@@ -90,15 +89,16 @@ export class Hud {
     get('right').append(this.minimap.element);
   }
 
-  update(state: GameState, muted: boolean): void {
+  update(state: GameState, muted: boolean, active = true): void {
     const { player, wave } = state;
     const duration = state.waveDurationOverride ?? waveDefinition(wave).duration;
-    const overtime = isBossWave(wave) && state.time >= duration && !state.bossDefeated;
-    const remaining = Math.max(0, Math.ceil(duration + (overtime ? 25 : 0) - state.time));
+    const remaining = Math.max(0, Math.ceil(duration - state.time - 1e-9));
+    const clearing = state.waveClearRemaining !== undefined;
+    const countdown = !clearing && remaining > 0 && remaining <= COUNTDOWN_SECONDS;
     text(this.wave, `Wave ${wave}`);
-    text(this.time, `${overtime ? 'Overtime ' : ''}${remaining}s`);
-    flag(this.clock, 'is-urgent', overtime || remaining <= 5);
-    text(this.scrap, `${player.scrap} Salvage`);
+    text(this.time, clearing ? 'Clear' : `${remaining}s`);
+    flag(this.clock, 'is-urgent', countdown);
+    flag(this.clock, 'is-countdown', countdown && active);
 
     const oc = player.overclockTime;
     this.buff.hidden = oc <= 0;

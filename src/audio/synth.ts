@@ -2,7 +2,7 @@ import type { Surface } from '../engine/data/structures';
 import type { WeaponId } from '../engine/types';
 
 export type Cue = WeaponId | Surface | 'shockwave' | 'hit' | 'crit' | 'scrap' | 'dash' | 'level' | 'hurt' | 'shop' | 'boss'
-  | 'pickup' | 'boom' | 'lock' | 'whistle' | 'klaxon' | 'heartbeat' | 'clink' | 'buy' | 'merge' | 'relic' | 'sentry' | 'badge';
+  | 'pickup' | 'boom' | 'lock' | 'whistle' | 'klaxon' | 'heartbeat' | 'clink' | 'buy' | 'merge' | 'relic' | 'sentry' | 'badge' | 'countdown';
 /** Music intensity: calm in menus and the Armory, a driving pulse in combat, tense for Boss Phase 2 and a wave's last 10 s. */
 export type MusicMode = 'off' | 'calm' | 'combat' | 'tense';
 type Tone = readonly [
@@ -39,6 +39,7 @@ const CUES: Record<Cue, readonly Tone[]> = {
   lock: [['sine', 1400, 2900, 0.5, 0.05], ['sine', 2800, 5200, 0.5, 0.02]],
   whistle: [['sine', 2300, 700, 0.42, 0.07]],
   klaxon: [['sawtooth', 110, 104, 0.5, 0.15], ['sawtooth', 165, 156, 0.5, 0.1], ['square', 82, 78, 0.6, 0.08, 0.05]],
+  countdown: [['sine', 710, 520, 0.052, 0.065]],
   heartbeat: [['sine', 64, 42, 0.12, 0.26], ['sine', 58, 40, 0.14, 0.2, 0.2]],
   clink: [['sine', 4200, 3900, 0.04, 0.03, 0.14], ['sine', 3600, 3300, 0.05, 0.025, 0.23]],
   sentry: [['square', 640, 380, 0.03, 0.035]],
@@ -63,7 +64,7 @@ const FIRE: Partial<Record<Cue, { interval: number; noise: number; volume: numbe
   axe: { interval: 0.06, noise: 0.06, volume: 0.12, frequency: 5200 },
 };
 /** Cues with their own repeat floor (seconds), e.g. the heartbeat's pace. */
-const MIN_GAP: Partial<Record<Cue, number>> = { heartbeat: 0.85, lock: 0.35, whistle: 0.12, clink: 0.09, sentry: 0.07, klaxon: 1.2 };
+const MIN_GAP: Partial<Record<Cue, number>> = { countdown: 0.8, heartbeat: 0.85, lock: 0.35, whistle: 0.12, clink: 0.09, sentry: 0.07, klaxon: 1.2 };
 const PRIORITY = new Set<Cue>(['level', 'hurt', 'shop', 'boss', 'klaxon', 'relic', 'merge', 'buy', 'badge', 'heartbeat']);
 
 const MASTER_VOLUME = 0.24;
