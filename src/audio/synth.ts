@@ -93,9 +93,11 @@ export class Synth {
   private noise?: AudioBuffer;
   private indoors = false;
   private muted = false;
-  private resuming = false;
+  private resumeRequest?: Promise<void>;
+  private primed = false;
+  private musicRunning = false;
   private voices = 0;
-  private musicVoices = 0;
+  private readonly musicVoices = new Set<AudioScheduledSourceNode>();
   private sfxVolume = DEFAULT_SFX_VOLUME;
   private musicVolume = DEFAULT_MUSIC_VOLUME;
   private mode: MusicMode = 'off';
@@ -104,53 +106,125 @@ export class Synth {
   private readonly lastPlayed = new Map<Cue, number>();
   private scrapChain = 0;
 
-  // Call synchronously from a user gesture. Playback never creates or resumes a context.
+  /** Call directly from a user gesture so WebKit sees activation for construction, resume and priming. */
   unlock(): void {
-    if (!this.context) {
-      if (typeof AudioContext === 'undefined') return;
+    const context = this.context ?? this.initialize();
+    if (!context) return;
+    this.resumeContext(context, true);
+    if (!this.primed && context.state !== 'closed') {
       try {
-        const context = new AudioContext();
-        const master = context.createGain();
-        master.gain.value = this.muted ? 0 : MASTER_VOLUME;
-        master.connect(context.destination);
-        const limiter = context.createDynamicsCompressor();
-        limiter.threshold.value = -15;
-        limiter.knee.value = 15;
-        limiter.ratio.value = 6;
-        limiter.attack.value = 0.003;
-        limiter.release.value = 0.14;
-        limiter.connect(master);
-        // SFX and music have their own volume buses, both feeding the one limiter.
-        const sfx = context.createGain();
-        sfx.gain.value = this.sfxVolume;
-        sfx.connect(limiter);
-        const music = context.createGain();
-        music.gain.value = this.musicVolume;
-        music.connect(limiter);
-        const acoustics = context.createBiquadFilter();
-        acoustics.type = 'lowpass';
-        acoustics.Q.value = 0.45;
-        acoustics.frequency.value = this.indoors ? 2900 : 13500;
-        acoustics.connect(sfx);
-        this.acoustics = acoustics;
-        this.sfx = sfx;
-        this.music = music;
-        this.noise = context.createBuffer(1, Math.ceil(context.sampleRate * 0.18), context.sampleRate);
-        const samples = this.noise.getChannelData(0);
-        for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
-        this.context = context;
-        this.master = master;
+        const silence = context.createBufferSource();
+        silence.buffer = context.createBuffer(1, 1, context.sampleRate);
+        silence.connect(context.destination);
+        silence.onended = () => silence.disconnect();
+        silence.start(0);
+        this.primed = true;
       } catch {
-        return;
+        // Some browser policies deny priming. The next gesture can try again.
       }
     }
+    this.syncMusicClock(context);
+  }
 
+  private initialize(): AudioContext | undefined {
+    const host = window as Window & {
+      AudioContext?: typeof AudioContext;
+      webkitAudioContext?: typeof AudioContext;
+    };
+    const Context = host.AudioContext ?? host.webkitAudioContext;
+    if (!Context) return undefined;
+    try {
+      const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+      if (session) session.type = 'playback';
+    } catch {
+      // The experimental Audio Session API may be unavailable or restricted.
+    }
+
+    let context: AudioContext | undefined;
+    try {
+      context = new Context();
+      const master = context.createGain();
+      master.gain.value = this.muted ? 0 : MASTER_VOLUME;
+      master.connect(context.destination);
+      const limiter = context.createDynamicsCompressor();
+      limiter.threshold.value = -15;
+      limiter.knee.value = 15;
+      limiter.ratio.value = 6;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.14;
+      limiter.connect(master);
+      // SFX and music have their own volume buses, both feeding the one limiter.
+      const sfx = context.createGain();
+      sfx.gain.value = this.sfxVolume;
+      sfx.connect(limiter);
+      const music = context.createGain();
+      music.gain.value = this.musicVolume;
+      music.connect(limiter);
+      const acoustics = context.createBiquadFilter();
+      acoustics.type = 'lowpass';
+      acoustics.Q.value = 0.45;
+      acoustics.frequency.value = this.indoors ? 2900 : 13500;
+      acoustics.connect(sfx);
+      this.acoustics = acoustics;
+      this.sfx = sfx;
+      this.music = music;
+      this.noise = context.createBuffer(1, Math.ceil(context.sampleRate * 0.18), context.sampleRate);
+      const samples = this.noise.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+      const activeContext = context;
+      context.onstatechange = () => {
+        this.syncMusicClock(activeContext);
+        if (document.visibilityState === 'visible') this.resumeContext(activeContext, false);
+      };
+      this.context = context;
+      this.master = master;
+      return context;
+    } catch {
+      // Release a partially built graph so a later gesture can initialize again.
+      try { void context?.close().catch(() => undefined); } catch { /* Best effort. */ }
+      return undefined;
+    }
+  }
+
+  /** Foreground lifecycle events can recover an existing context without creating one. */
+  recover(): void {
     const context = this.context;
-    if (context.state === 'running' || context.state === 'closed' || this.resuming) return;
-    this.resuming = true;
-    void context.resume().catch(() => {
-      // Audio may be blocked; a later gesture can retry.
-    }).finally(() => { this.resuming = false; });
+    if (!context || document.visibilityState !== 'visible') return;
+    this.syncMusicClock(context);
+    this.resumeContext(context, true);
+  }
+
+  private resumeContext(context: AudioContext, retryPending: boolean): void {
+    if (context.state === 'running' || context.state === 'closed' || (!retryPending && this.resumeRequest)) return;
+    try {
+      // A blocked request can stay pending. A later gesture must reach resume itself.
+      const request = context.resume();
+      this.resumeRequest = request;
+      const settled = () => {
+        if (this.resumeRequest === request) this.resumeRequest = undefined;
+        this.syncMusicClock(context);
+      };
+      void request.then(settled, settled);
+    } catch {
+      // A subsequent gesture or foreground event can retry.
+    }
+  }
+
+  private syncMusicClock(context: AudioContext): void {
+    const running = context.state === 'running';
+    if (running === this.musicRunning) return;
+    this.musicRunning = running;
+    if (!running) {
+      for (const voice of this.musicVoices) {
+        voice.disconnect();
+        try { voice.stop(); } catch { /* The source may have already ended. */ }
+      }
+      this.musicVoices.clear();
+      return;
+    }
+    this.resumeRequest = undefined;
+    this.nextStep = context.currentTime;
+    this.scheduleMusic(context);
   }
 
   setMuted(muted: boolean): void {
@@ -190,18 +264,26 @@ export class Synth {
    * clock, so frame hitches never make it stutter. Silent until the first gesture unlocks audio.
    */
   updateMusic(mode: MusicMode): void {
-    const context = this.context, out = this.music;
-    if (!context || !out || context.state !== 'running') return;
-    const now = context.currentTime;
+    const context = this.context;
     if (mode !== this.mode) {
       this.mode = mode;
-      // Start the new pattern on the next step instead of replaying the old backlog.
-      this.nextStep = Math.max(this.nextStep, now + 0.05);
+      if (this.musicRunning && context?.state === 'running') {
+        this.nextStep = Math.max(this.nextStep, context.currentTime + 0.05);
+      }
     }
+    if (!context) return;
+    this.syncMusicClock(context);
+    if (this.musicRunning) this.scheduleMusic(context);
+  }
+
+  private scheduleMusic(context: AudioContext): void {
+    const mode = this.mode, out = this.music;
+    if (!out) return;
+    const now = context.currentTime;
     if (mode === 'off' || this.muted || this.musicVolume <= 0.001) { this.nextStep = now + 0.05; return; }
     const pattern = PATTERNS[mode];
     const step = 60 / pattern.bpm / 4;
-    if (this.nextStep < now - 0.5) this.nextStep = now + 0.05;
+    this.nextStep = Math.max(this.nextStep, now);
     while (this.nextStep < now + 0.2) {
       this.scheduleStep(context, out, pattern, this.stepIndex, this.nextStep, step);
       this.stepIndex = (this.stepIndex + 1) % 16;
@@ -210,7 +292,7 @@ export class Synth {
   }
 
   private scheduleStep(context: AudioContext, out: AudioNode, pattern: Pattern, index: number, time: number, step: number): void {
-    if (this.musicVoices > MUSIC_VOICE_LIMIT) return;
+    if (this.musicVoices.size > MUSIC_VOICE_LIMIT) return;
     const note = pattern.bass[index];
     if (note !== null) {
       // Dark filtered bass: a triangle under a quiet detuned saw.
@@ -239,10 +321,10 @@ export class Synth {
     gain.gain.linearRampToValueAtTime(volume, start + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
     oscillator.connect(filter).connect(gain).connect(out);
-    this.musicVoices++;
+    this.musicVoices.add(oscillator);
     oscillator.onended = () => {
       oscillator.disconnect(); filter.disconnect(); gain.disconnect();
-      this.musicVoices--;
+      this.musicVoices.delete(oscillator);
     };
     oscillator.start(start);
     oscillator.stop(start + duration + 0.02);
@@ -258,10 +340,10 @@ export class Synth {
     gain.gain.setValueAtTime(volume, start);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.035);
     source.connect(filter).connect(gain).connect(out);
-    this.musicVoices++;
+    this.musicVoices.add(source);
     source.onended = () => {
       source.disconnect(); filter.disconnect(); gain.disconnect();
-      this.musicVoices--;
+      this.musicVoices.delete(source);
     };
     source.start(start, Math.random() * 0.1, 0.04);
   }
