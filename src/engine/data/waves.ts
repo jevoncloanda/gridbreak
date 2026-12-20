@@ -21,7 +21,7 @@ export const WAVES: readonly WaveDefinition[] = Array.from({ length: CAMPAIGN_WA
   duration: CAMPAIGN_DURATIONS[i],
   interval: CAMPAIGN_INTERVALS[i],
   roster: i < 1 ? light : i < 3 ? early : i < 5 ? mid : i < 6 ? late : i < 7 ? w7 : w8,
-  hpScale: 1 + i * 0.085,
+  hpScale: 1 + i * 0.085 + Math.max(0, i - 3) * 0.04,
   damageScale: 1 + i * 0.06,
 }));
 
@@ -51,4 +51,9 @@ export function waveDefinition(wave: number): WaveDefinition {
 export function waveScrapScale(wave: number): number {
   const campaignTrim = wave <= CAMPAIGN_WAVES ? 0.08 * Math.max(0, wave - 4) : 0;
   return 1 / (1 + 0.06 * (Math.max(1, wave) - 1) + campaignTrim);
+}
+
+/** The extended opening gives players more time to earn each upgrade. */
+export function waveXpScale(wave: number): number {
+  return wave <= 4 ? 0.72 : 1;
 }

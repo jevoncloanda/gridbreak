@@ -54,7 +54,9 @@ it('completes 50 deterministic campaign runs within balance bounds', () => {
   }
   const elapsed = performance.now() - start;
   console.info(`50-run balance: average wave ${(waveTotal / 50).toFixed(2)}, Wave 10 wins ${wins}/50, past Wave 3 ${pastThree}/50, ${elapsed.toFixed(0)} ms`);
-  expect(pastThree).toBeGreaterThanOrEqual(40);
+  expect(pastThree).toBeGreaterThanOrEqual(45);
+  expect(wins).toBeGreaterThanOrEqual(18);
+  expect(wins).toBeLessThanOrEqual(26);
   expect(elapsed).toBeLessThan(15000);
 }, 20000);
 const still = { move: { x: 0, y: 0 } };

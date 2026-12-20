@@ -153,6 +153,7 @@ function startRun(code: string, daily: string | null) {
   }
   if (testScenario) {
     state.waveModifier = testScenario;
+    if (testScenario === 'artillery') state.artilleryClock = 0.25;
     // Light the dark with a Thermite patch and a burning crater so fire FX and pockets are on screen.
     spawnThermite(state, state.player.x + 140, state.player.y + 40, 66, 0);
     state.hazards.push({ id: state.nextId++, kind: 'scorch', x: state.player.x - 160, y: state.player.y - 30, radius: 52, timer: 600, maxTimer: 600, damage: 0 });

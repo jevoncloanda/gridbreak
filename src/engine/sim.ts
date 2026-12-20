@@ -8,7 +8,7 @@ import { ENEMIES, CHARGE_TELEGRAPH, GRENADE_FUSE, MARKSMAN_LOCK, SPAWN_TELEGRAPH
 import { DIFFICULTIES, isDifficulty, isStartingWeapon, type StartingWeapon } from './data/difficulty';
 import { BASE_WEAPON_LIMIT, MARK_DURATION, MAX_WEAPON_LIMIT, RECON_INTERVAL, RECON_RANGE, RELIC_IDS, relicBonus, RELICS } from './data/relics';
 import { ARTILLERY_INTERVAL, ELITE_TRAITS, modifiedRoster, SCENARIO } from './data/twists';
-import { CAMPAIGN_WAVES, COUNTDOWN_SECONDS, WAVE_CLEAR_DURATION, waveDefinition, waveScrapScale, type WaveDefinition } from "./data/waves";
+import { CAMPAIGN_WAVES, COUNTDOWN_SECONDS, WAVE_CLEAR_DURATION, waveDefinition, waveScrapScale, waveXpScale, type WaveDefinition } from "./data/waves";
 import { openShop } from "./shop";
 import { blocked, chaseDirection, cullStragglers, indoors, lineBlocked, resolveWorld, spawnPoint, spawnWaveFeatures, worldOf } from './world';
 import { hash4, worldFor } from './worldgen';
@@ -716,7 +716,7 @@ function collectDrops(s: GameState, dt: number): void {
     const scrapBonus = s.waveModifier === 'dusk' ? SCENARIO.duskBonus : s.waveModifier === 'bounty_rush' ? SCENARIO.bountyScrap : 1;
     const xpBonus = s.waveModifier === 'dusk' ? SCENARIO.duskBonus : 1;
     const scrap = Math.round((killScrap(s, e.kind) + eliteBonusScrap) * scrapBonus);
-    const xp = Math.round((def.xp + eliteBonusXp) * xpBonus);
+    const xp = Math.round((def.xp + eliteBonusXp) * xpBonus * waveXpScale(s.wave));
     if (s.gems.length < ENTITY_LIMITS.gems) s.gems.push({ x: e.x, y: e.y, radius: 5, scrap, xp });
     else reward(s, scrap, xp);
     if (e.kind === 'apex') (bossKills ??= []).push(e);

@@ -2,7 +2,7 @@
 
 import type { Destructible, Rect, Room, Tree } from '../engine/data/structures';
 import { WEAPONS } from '../engine/data/weapons';
-import type { Enemy, GameState, Vec, WeaponId } from '../engine/types';
+import type { Enemy, GameState, Hazard, Vec, WeaponId } from '../engine/types';
 import { lineBlocked, worldOf } from '../engine/world';
 import { CELL, type Structure, type World } from '../engine/worldgen';
 import { CHARACTER_DIAMETER, WEAPON_POSE, type Assets } from './assets';
@@ -64,6 +64,12 @@ export function viewExtent(width: number, height: number): { halfWidth: number; 
 
 function wrapAngle(a: number): number {
   return a - Math.round(a / (2 * Math.PI)) * 2 * Math.PI;
+}
+
+const impactRing = (h: Hazard) => h.kind === 'mortar' || h.kind === 'grenade';
+function hazardVisible(h: Hazard, view: Rect): boolean {
+  const pad = h.radius + 6;
+  return h.x + pad >= view.x0 && h.x - pad <= view.x1 && h.y + pad >= view.y0 && h.y - pad <= view.y1;
 }
 
 const inside = (r: Rect, x: number, y: number) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
@@ -190,15 +196,17 @@ export class ArenaCanvas {
           for (const prop of cover.destructibles) this.drawProp(state, prop, view);
         }
       }
-      this.drawEntities(state, step, fx, world);
-      this.drawCanopies(state, world, view, step);
       const mod = state.waveModifier;
-      if (mod === 'dusk' || mod === 'fog') {
+      const obscured = mod === 'dusk' || mod === 'fog';
+      this.drawEntities(state, step, fx, world, obscured);
+      this.drawCanopies(state, world, view, step);
+      if (obscured) {
         if (mod === 'dusk') this.dusk.draw(ctx, state, view, width, height, fx, this.time);
         else this.fog.draw(ctx, state, view, width, height, nearby, fx, this.time);
         // Attack telegraphs always read above the darkness or haze: no cheap unseen hits.
         ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = 'source-over';
+        for (const h of state.hazards) if (impactRing(h) && hazardVisible(h, view)) drawHazard(ctx, h, this.time);
         drawTelegraphs(ctx, state, this.time);
       }
       ctx.beginPath();
@@ -256,12 +264,14 @@ export class ArenaCanvas {
     const hit = this.chunks.get(k);
     if (hit || !bake) return hit;
     const canvas = this.spare.pop() ?? document.createElement('canvas');
-    canvas.width = canvas.height = CHUNK;
+    if (canvas.width !== CHUNK) canvas.width = CHUNK;
+    if (canvas.height !== CHUNK) canvas.height = CHUNK;
     canvas.dataset.layer = 'floor';
     const x = c * CHUNK, y = r * CHUNK;
     const g = canvas.getContext('2d');
     if (g) {
       g.setTransform(1, 0, 0, 1, -x, -y);
+      g.clearRect(x, y, CHUNK, CHUNK);
       g.save();
       g.beginPath();
       g.rect(x, y, CHUNK, CHUNK);
@@ -345,7 +355,7 @@ export class ArenaCanvas {
     }
   }
 
-  private drawEntities(state: GameState, dt: number, fx: FrameFx, world: World): void {
+  private drawEntities(state: GameState, dt: number, fx: FrameFx, world: World, obscured: boolean): void {
     const { ctx, time, assets } = this;
     const { player } = state;
     const flash = fx.flash;
@@ -353,10 +363,12 @@ export class ArenaCanvas {
     live.length = 0;
     for (const enemy of state.enemies) {
       if (enemy.hp <= 0) continue;
-      drawWarning(ctx, enemy, time);
+      if (!obscured || enemy.spawnTime > 0) drawWarning(ctx, enemy, time);
       if (enemy.spawnTime <= 0) live.push(enemy);
     }
-    for (const hazard of state.hazards) drawHazard(ctx, hazard, time);
+    for (const h of state.hazards) {
+      if ((!obscured || !impactRing(h)) && hazardVisible(h, this.view)) drawHazard(ctx, h, time);
+    }
     if (state.objective) drawObjective(ctx, state.objective, time);
     for (const enemy of live) if (enemy.kind === 'apex') drawTethers(ctx, enemy, live, time);
     for (const enemy of live) drawEnemyBase(ctx, enemy, time);
@@ -383,7 +395,7 @@ export class ArenaCanvas {
         drawSprite(ctx, sprite, enemy.x, enemy.y, enemy.radius * ENEMY_SCALE, this.pose,
           enemy.kind === 'brute' || enemy.kind === 'apex' || enemy.kind === 'shielder' || enemy.kind === 'suppressor' ? 0.035 : 0.06);
       }
-      drawEnemyGear(ctx, enemy, track.angle, time);
+      drawEnemyGear(ctx, enemy, track.angle, time, !obscured);
       if (enemy.marked) drawReconMark(ctx, enemy, time);
     }
 

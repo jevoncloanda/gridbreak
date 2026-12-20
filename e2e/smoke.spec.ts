@@ -574,7 +574,7 @@ test('composites Dusk and places an off-screen flare chevron inside the right ed
 
 for (const scenario of ['dusk', 'fog', 'heavy_rain', 'artillery'] as const) {
   test(`renders the ${scenario} scenario with fire FX inside the frame budget`, async ({ page, isMobile }) => {
-    await page.goto(`./?testWaveDuration=8&testScenario=${scenario}`);
+    await page.goto(`./?seed=GB7K2M&testWaveDuration=8&testScenario=${scenario}`);
     await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
     const play = page.getByRole('button', { name: 'Play', exact: true });
     if (isMobile) await play.tap(); else await play.click();
