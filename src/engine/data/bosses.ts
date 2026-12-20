@@ -54,10 +54,10 @@ export const MAX_HAZARDS = 64;
 
 /**
  * Extra boss HP on top of the wave scale so later fights outlast 7-8 weapon builds.
- * W10 stays at 1; W15-W30 climb from 1.45 to 1.9; Endless (W35+) starts at 2.2 and keeps rising.
+ * The campaign Juggernaut has its own scale for the 90-second finale.
  */
 export function bossHpScale(wave: number): number {
-  if (wave <= 10) return 1;
+  if (wave <= 10) return 2.5;
   const step = Math.floor((wave - 10) / 5);
   return step <= 4 ? 1.3 + 0.15 * step : 2.2 + 0.1 * (step - 5);
 }

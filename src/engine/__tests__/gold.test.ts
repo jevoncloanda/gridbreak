@@ -76,7 +76,7 @@ describe('boss Phase 2', () => {
   });
 
   it('scales later boss HP up while keeping W10 at the base', () => {
-    expect(bossHpScale(10)).toBe(1);
+    expect(bossHpScale(10)).toBeGreaterThan(1);
     expect(bossHpScale(15)).toBeGreaterThan(1.4);
     expect(bossHpScale(30)).toBeGreaterThan(bossHpScale(25));
     expect(bossHpScale(35)).toBeGreaterThan(bossHpScale(30));

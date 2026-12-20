@@ -1,3 +1,4 @@
+import { CAMPAIGN_TIME_LIMIT } from '../data/waves';
 import { describe, expect, it } from 'vitest';
 import { botInput, botShop } from '../bot';
 import {
@@ -110,7 +111,7 @@ function lateSurplus(difficulty: Difficulty): { surplus: number; shops: number }
   for (let seed = 1; seed <= 50; seed++) {
     const s = createGame(seed, undefined, { difficulty });
     let input = { move: { x: 0, y: 0 } };
-    for (let tick = 0; tick < 60 * 300 && s.phase !== 'dead' && s.phase !== 'victory'; tick++) {
+    for (let tick = 0; tick < Math.ceil(CAMPAIGN_TIME_LIMIT / FIXED_DT) && s.phase !== 'dead' && s.phase !== 'victory'; tick++) {
       if (s.phase === 'shop') {
         if (s.wave >= 6) {
           shops++;
@@ -137,7 +138,7 @@ it('plays every Endless scenario cleanly and reports the Endless shop surplus', 
   for (let seed = 1; seed <= 40; seed++) {
     const s = createGame(seed);
     let input = { move: { x: 0, y: 0 } };
-    for (let tick = 0; tick < 60 * 600 && s.phase !== 'dead' && s.wave <= 18; tick++) {
+    for (let tick = 0; tick < Math.ceil((CAMPAIGN_TIME_LIMIT + 500) / FIXED_DT) && s.phase !== 'dead' && s.wave <= 18; tick++) {
       if (s.phase === 'victory') continueEndless(s);
       if (s.phase === 'shop') {
         if (s.wave >= 11) {

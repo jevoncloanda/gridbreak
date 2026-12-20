@@ -6,15 +6,17 @@ import type { FrameFx } from './canvas';
 
 /*
  * Darkness and haze layers for the Dusk and Smoke / Fog scenarios. Each is a reusable
- * quarter-resolution offscreen buffer: filled with the ambient tint, then light is cut out
+ * low-resolution offscreen buffer: filled with the ambient tint, then light is cut out
  * with `destination-out` (a feathered 360° vision disc around the player plus light
  * pockets), then the buffer is composited over the world in one drawImage. Nothing is
  * allocated per frame and no shadowBlur is used.
  */
-const RESOLUTION = 0.25;
+const DUSK_RESOLUTION = 0.25;
+const FOG_RESOLUTION = 0.125;
 /** Unlit Dusk opacity: the outer screen is genuinely dark. */
 export const DUSK_DARKNESS = 0.86;
-const FOG_HAZE = 0.6;
+const FOG_TINT = 'rgba(200, 205, 208, 0.6)';
+const DUSK_TINT = `rgba(5, 9, 20, ${DUSK_DARKNESS})`;
 
 function softDisc(size: number, solid: number): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -40,10 +42,10 @@ abstract class Layer {
   protected readonly vision = softDisc(192, 0.78);
   protected view?: Rect;
 
-  constructor(layer: string) { this.buffer.dataset.layer = layer; }
+  constructor(layer: string, private readonly resolution: number) { this.buffer.dataset.layer = layer; }
 
   protected begin(view: Rect, width: number, height: number, fill: string): void {
-    const bufferWidth = Math.ceil(width * RESOLUTION), bufferHeight = Math.ceil(height * RESOLUTION);
+    const bufferWidth = Math.ceil(width * this.resolution), bufferHeight = Math.ceil(height * this.resolution);
     if (this.buffer.width !== bufferWidth) this.buffer.width = bufferWidth;
     if (this.buffer.height !== bufferHeight) this.buffer.height = bufferHeight;
     this.view = view;
@@ -104,10 +106,10 @@ abstract class Layer {
 
 /** Dusk: deep darkness with a 360° radial vision circle around the player. */
 export class DuskLighting extends Layer {
-  constructor() { super('dusk'); }
+  constructor() { super('dusk', DUSK_RESOLUTION); }
 
   draw(ctx: CanvasRenderingContext2D, state: GameState, view: Rect, width: number, height: number, fx: FrameFx, time: number): void {
-    this.begin(view, width, height, `rgba(5, 9, 20, ${DUSK_DARKNESS})`);
+    this.begin(view, width, height, DUSK_TINT);
     const { x, y } = state.player;
     // The disc is solid to 78% of its radius, so scale it until the solid core reaches DUSK_VISION.
     this.cut(this.vision, x, y, DUSK_VISION / 0.86, 1);
@@ -118,29 +120,33 @@ export class DuskLighting extends Layer {
 
 /** Smoke / Fog: drifting pale haze over outdoor ground; building interiors are cut fully clear. */
 export class FogLayer extends Layer {
-  constructor() { super('fog'); }
+  constructor() { super('fog', FOG_RESOLUTION); }
 
   draw(ctx: CanvasRenderingContext2D, state: GameState, view: Rect, width: number, height: number,
     structures: readonly Structure[], fx: FrameFx, time: number): void {
-    this.begin(view, width, height, `rgba(200, 205, 208, ${FOG_HAZE})`);
+    this.begin(view, width, height, FOG_TINT);
     const g = this.mask;
     // Drifting density: a few soft thick patches thin out and roll across the view.
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 3; i++) {
       const phase = time * (0.018 + i * 0.004) + i * 0.37;
       const fx0 = ((phase % 1) + 1) % 1;
       const cx = view.x0 + fx0 * (view.x1 - view.x0 + 600) - 300;
       const cy = view.y0 + ((i * 0.41 + 0.15) % 1) * (view.y1 - view.y0);
-      this.cut(this.halo, cx, cy, 260 + (i % 3) * 80, 0.28);
+      this.cut(this.halo, cx, cy, 340 + i * 80, 0.28);
     }
     const { x, y } = state.player;
     this.cut(this.vision, x, y, FOG_VISION / 0.86, 1);
     // Interiors stay completely clear.
     g.globalAlpha = 1;
     g.fillStyle = '#fff';
+    g.beginPath();
     for (const s of structures) for (const room of s.rooms) {
       const r = room.rect;
-      g.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+      if (r.x1 >= view.x0 && r.x0 <= view.x1 && r.y1 >= view.y0 && r.y0 <= view.y1) {
+        g.rect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+      }
     }
+    g.fill();
     this.pockets(state, fx, time);
     this.finish(ctx);
   }

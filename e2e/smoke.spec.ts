@@ -152,6 +152,7 @@ test('play, move and dash, visit the shop, and retain the record', async ({ page
   const canvas = page.locator('#arena');
   const wave = page.locator('[data-hud="wave"]');
   await expect(wave).toHaveText('Wave 1');
+  await expect(page.locator('[data-hud="clock"]')).toHaveClass(/is-countdown/);
   await expect(canvas).toBeVisible();
   await expectViewportFit(page, '#arena');
   await expect.poll(async () => Number.isFinite(await drawnX(page))).toBe(true);
@@ -573,7 +574,7 @@ test('composites Dusk and places an off-screen flare chevron inside the right ed
 
 for (const scenario of ['dusk', 'fog', 'heavy_rain', 'artillery'] as const) {
   test(`renders the ${scenario} scenario with fire FX inside the frame budget`, async ({ page, isMobile }) => {
-    await page.goto(`./?testWaveDuration=8&testScenario=${scenario}`);
+    await page.goto(`./?seed=GB7K2M&testWaveDuration=8&testScenario=${scenario}`);
     await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
     const play = page.getByRole('button', { name: 'Play', exact: true });
     if (isMobile) await play.tap(); else await play.click();
@@ -663,4 +664,11 @@ test('shows dismissible iPad install instructions and hides the action in standa
   await page.evaluate(() => sessionStorage.setItem('test-standalone', '1'));
   await page.reload();
   await expect(install).toBeHidden();
+});
+
+test('starts the production opening wave at 25 seconds', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(page.locator('[data-hud="time"]')).toHaveText('25s');
+  await expect(page.locator('[data-hud="clock"]')).not.toHaveClass(/is-countdown/);
 });

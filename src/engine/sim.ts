@@ -8,7 +8,7 @@ import { ENEMIES, CHARGE_TELEGRAPH, GRENADE_FUSE, MARKSMAN_LOCK, SPAWN_TELEGRAPH
 import { DIFFICULTIES, isDifficulty, isStartingWeapon, type StartingWeapon } from './data/difficulty';
 import { BASE_WEAPON_LIMIT, MARK_DURATION, MAX_WEAPON_LIMIT, RECON_INTERVAL, RECON_RANGE, RELIC_IDS, relicBonus, RELICS } from './data/relics';
 import { ARTILLERY_INTERVAL, ELITE_TRAITS, modifiedRoster, SCENARIO } from './data/twists';
-import { CAMPAIGN_WAVES, waveDefinition, waveScrapScale, type WaveDefinition } from "./data/waves";
+import { CAMPAIGN_WAVES, COUNTDOWN_SECONDS, WAVE_CLEAR_DURATION, waveDefinition, waveScrapScale, waveXpScale, type WaveDefinition } from "./data/waves";
 import { openShop } from "./shop";
 import { blocked, chaseDirection, cullStragglers, indoors, lineBlocked, resolveWorld, spawnPoint, spawnWaveFeatures, worldOf } from './world';
 import { hash4, worldFor } from './worldgen';
@@ -118,10 +118,15 @@ export function applyRelic(state: GameState, id: RelicId, tier: Tier = 1): strin
 export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): void {
   if (state.phase !== 'wave' || !Number.isFinite(dt) || dt <= 0) return;
   if (state.events) state.events.length = 0;
+  if (state.waveClearRemaining !== undefined) {
+    tickWaveClear(state, dt);
+    return;
+  }
+  const previousTime = state.time;
   state.time += dt;
   const wave = waveDefinition(state.wave);
   const duration = state.waveDurationOverride ?? wave.duration;
-  spawnWave(state, wave, dt);
+  spawnWave(state, wave, duration, dt);
   const p = state.player;
   const length = Math.sqrt(input.move.x ** 2 + input.move.y ** 2);
   const move = length > 1 ? direction(input.move.x, input.move.y) : input.move;
@@ -176,8 +181,15 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
   if (state.waveModifier === 'artillery' && state.time < duration) tickArtillery(state, dt);
   const bossWave = isBossWave(state.wave);
   if (!p.hp) state.phase = 'dead';
-  else if (state.time >= duration && (!bossWave || state.bossDefeated)) finishWave(state);
-  else if (bossWave && state.time >= duration + 25) state.phase = "dead";
+  else if (bossWave ? state.bossDefeated : state.time >= duration - 1e-9) beginWaveClear(state);
+  else if (bossWave && state.time >= duration - 1e-9) state.phase = 'dead';
+  else if (state.events) {
+    const remaining = Math.ceil(duration - state.time - 1e-9);
+    if (remaining >= 1 && remaining <= COUNTDOWN_SECONDS
+      && (previousTime === 0 || remaining < Math.ceil(duration - previousTime - 1e-9))) {
+      state.events.push({ type: 'countdown' });
+    }
+  }
 }
 
 export const ENTITY_LIMITS = { enemies: 96, projectiles: 512, gems: 192 } as const;
@@ -331,7 +343,7 @@ function mortarSalvo(s: GameState, e: Enemy, rings: number, incendiary: boolean)
   }
 }
 
-function spawnWave(s: GameState, wave: WaveDefinition, dt: number): void {
+function spawnWave(s: GameState, wave: WaveDefinition, duration: number, dt: number): void {
   if (isBossWave(s.wave) && !s.bossSpawned && !s.bossDefeated && s.time <= dt + 1e-6) {
     spawnBossWave(s, wave);
   }
@@ -347,10 +359,11 @@ function spawnWave(s: GameState, wave: WaveDefinition, dt: number): void {
       s.objective.targetId = hvt.id;
     }
   }
-  if (s.time >= (s.waveDurationOverride ?? wave.duration)) return;
+  if (s.time >= duration - 1e-9) return;
   s.spawnClock -= dt;
   if (s.spawnClock > 0) return;
-  s.spawnClock += wave.interval / DIFFICULTIES[s.difficulty].spawnRate;
+  const pressure = s.wave <= 4 && s.waveDurationOverride === undefined && duration - s.time <= 8 ? 0.92 : 1;
+  s.spawnClock += wave.interval * pressure / DIFFICULTIES[s.difficulty].spawnRate;
   const roster = modifiedRoster(wave.roster, s.wave, s.waveModifier);
   const kind = roster[Math.floor(s.rng.next() * roster.length)];
   spawnPoint(s, ENEMIES[kind].radius, spawnAt);
@@ -664,7 +677,7 @@ function reward(s: GameState, scrap: number, xp: number): void {
   while (p.xp >= 8 + p.level * 5) { p.xp -= 8 + p.level * 5; p.level++; s.shop.pendingLevels++; s.events?.push({ type: 'level' }); }
 }
 
-function dropSpecialRelic(s: GameState, x: number, y: number, minTier: Tier = 3): void {
+function dropSpecialRelic(s: GameState, x: number, y: number, minTier: Tier = 3, bossReward = false): void {
   const p = s.player;
   const needSling = p.maxWeaponSlots < MAX_WEAPON_LIMIT;
   let relic: RelicId;
@@ -675,7 +688,7 @@ function dropSpecialRelic(s: GameState, x: number, y: number, minTier: Tier = 3)
     relic = pool[Math.floor(s.rng.next() * pool.length)];
   }
   const tier: Tier = relic === 'sling' ? 1 : (s.wave >= 20 || s.rng.next() < 0.4 ? 4 : Math.max(minTier, 3) as Tier);
-  s.pickups.push({ id: s.wave * 1000 + s.pickups.length + 1, kind: 'relic', relic, tier, x, y, radius: 15 });
+  s.pickups.push({ id: s.wave * 1000 + s.pickups.length + 1, kind: 'relic', relic, tier, x, y, radius: 15, bossReward });
 }
 
 function collectDrops(s: GameState, dt: number): void {
@@ -703,7 +716,7 @@ function collectDrops(s: GameState, dt: number): void {
     const scrapBonus = s.waveModifier === 'dusk' ? SCENARIO.duskBonus : s.waveModifier === 'bounty_rush' ? SCENARIO.bountyScrap : 1;
     const xpBonus = s.waveModifier === 'dusk' ? SCENARIO.duskBonus : 1;
     const scrap = Math.round((killScrap(s, e.kind) + eliteBonusScrap) * scrapBonus);
-    const xp = Math.round((def.xp + eliteBonusXp) * xpBonus);
+    const xp = Math.round((def.xp + eliteBonusXp) * xpBonus * waveXpScale(s.wave));
     if (s.gems.length < ENTITY_LIMITS.gems) s.gems.push({ x: e.x, y: e.y, radius: 5, scrap, xp });
     else reward(s, scrap, xp);
     if (e.kind === 'apex') (bossKills ??= []).push(e);
@@ -753,7 +766,7 @@ function collectDrops(s: GameState, dt: number): void {
         if (!s.bossWaves.includes(s.wave)) s.bossWaves.push(s.wave);
       }
       const last = bossKills[bossKills.length - 1];
-      dropSpecialRelic(s, last.x, last.y, 3);
+      dropSpecialRelic(s, last.x, last.y, 3, isBossWave(s.wave));
     }
   }
   if (splitters) for (const e of splitters) for (const offset of [-15, 15]) spawn(s, 'swarmer', e.x + offset, e.y, waveDefinition(s.wave));
@@ -826,8 +839,36 @@ function adrenalineHeal(s: GameState): void {
   p.adrenalineClock = rig.throttle;
 }
 
+function beginWaveClear(s: GameState): void {
+  s.enemies.length = s.projectiles.length = s.hazards.length = s.turrets.length = 0;
+  s.player.dashTime = 0;
+  if (s.waveDurationOverride !== undefined) finishWave(s);
+  else s.waveClearRemaining = WAVE_CLEAR_DURATION;
+}
+
+function tickWaveClear(s: GameState, dt: number): void {
+  const remaining = s.waveClearRemaining!;
+  if (dt >= remaining - 1e-9) {
+    finishWave(s);
+    return;
+  }
+  const fraction = Math.min(1, dt / remaining * 2);
+  const p = s.player;
+  for (const gem of s.gems) {
+    gem.x += (p.x - gem.x) * fraction;
+    gem.y += (p.y - gem.y) * fraction;
+  }
+  s.waveClearRemaining = remaining - dt;
+}
+
 function finishWave(s: GameState): void {
-  s.turrets.length = 0;
+  s.waveClearRemaining = undefined;
+  // The boss's guaranteed drop is still earned when its defeat ends combat early.
+  for (const item of s.pickups) {
+    if (!item.bossReward || !item.relic) continue;
+    const text = applyRelic(s, item.relic, item.tier);
+    s.events?.push({ type: 'pickup', kind: 'relic', x: s.player.x, y: s.player.y, text, tier: item.tier });
+  }
   for (const g of s.gems) reward(s, g.scrap, g.xp);
   const waveHeal = relicBonus(s.player.relics, 'auto_injector')?.waveHeal ?? 0;
   if (waveHeal > 0 && s.player.hp > 0) {

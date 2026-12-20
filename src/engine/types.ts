@@ -49,7 +49,7 @@ export interface Enemy extends Body {
 export interface Projectile extends Body { velocity: Vec; damage: number; life: number; pierce: number; slow: number; hostile: boolean; hit: number[]; weapon?: WeaponId }
 export interface Gem extends Body { scrap: number; xp: number }
 export type PickupKind = 'medkit' | 'overclock' | 'salvage_cache' | 'supply_crate' | 'relic';
-export interface Pickup extends Body { id: number; kind: PickupKind; relic?: RelicId; tier?: Tier }
+export interface Pickup extends Body { id: number; kind: PickupKind; bossReward?: boolean; relic?: RelicId; tier?: Tier }
 /** Red fuel barrels explode; Breach & Clear loot crates (`crate`) splinter and drop Salvage. */
 export interface Barrel extends Body { id: number; hp: number; maxHp: number; fuse: number; exploded: boolean; crate?: boolean }
 export type HazardKind = 'mortar' | 'rally' | 'grenade' | 'heal' | 'scorch' | 'thermite' | 'flash' | 'push';
@@ -69,7 +69,7 @@ export interface GameState {
   rng: Random; /** Seeds the procedural world; equal to the run seed. */ worldSeed: number;
   player: Player; enemies: Enemy[]; projectiles: Projectile[]; gems: Gem[]; pickups: Pickup[]; barrels: Barrel[]; hazards: Hazard[];
   propDamage: Map<string, { hp: number; time: number; prop: Destructible }>; crateSalvage: number;
-  shop: Shop; phase: RunPhase; waveDurationOverride?: number; events?: FrameEvent[];
+  shop: Shop; phase: RunPhase; waveClearRemaining?: number; waveDurationOverride?: number; events?: FrameEvent[];
   wave: number; time: number; spawnClock: number; nextId: number; won: boolean; bossDefeated: boolean; bossSpawned?: boolean;
   waveModifier?: WaveModifier; objective?: WaveObjective;
   difficulty: Difficulty; kills: number;
@@ -109,4 +109,4 @@ export type FrameEvent =
   | { type: 'cleave'; x: number; y: number; angle: number; radius: number }
   | { type: 'turret'; x: number; y: number }
   | { type: 'lock' | 'whistle'; x: number; y: number }
-  | { type: 'scrap' | 'level' | 'boss' };
+  | { type: 'scrap' | 'level' | 'boss' | 'countdown' };

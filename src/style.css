@@ -1082,3 +1082,9 @@ button > .button-label + .cost { margin-inline-start: .3rem; }
   .kit-dmg { font-size: .62rem; }
   .kit-bar { width: 2.2rem; height: 3px; }
 }
+@keyframes wave-countdown {
+  from { background-color: #4f292c; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hud-clock.is-countdown { animation: wave-countdown 1s ease-out infinite; }
+}

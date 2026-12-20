@@ -938,12 +938,11 @@ const FLAME_LAYERS = [
 
 /** One teardrop flame tongue rising from (x, y), `h` tall and `w` wide at its base. */
 function flameTongue(ctx: Context, x: number, y: number, w: number, h: number, sway: number): void {
-  ctx.beginPath();
   ctx.moveTo(x - w, y);
   ctx.quadraticCurveTo(x - w * 0.9, y - h * 0.55, x + sway, y - h);
   ctx.quadraticCurveTo(x + w * 0.9, y - h * 0.55, x + w, y);
   ctx.quadraticCurveTo(x, y + w * 0.6, x - w, y);
-  ctx.fill();
+  ctx.closePath();
 }
 
 /**
@@ -978,6 +977,7 @@ function drawBurn(ctx: Context, hazard: Hazard, time: number, progress: number):
   for (const layer of FLAME_LAYERS) {
     ctx.fillStyle = layer.color;
     ctx.globalAlpha = base * fade * layer.alpha;
+    ctx.beginPath();
     for (let i = 0; i < tongues; i++) {
       const seed = hazard.id * 1.7 + i * 2.39;
       const a = seed % TAU, d = r * (0.12 + ((i * 0.618 + hazard.id * 0.13) % 0.5));
@@ -986,6 +986,7 @@ function drawBurn(ctx: Context, hazard: Hazard, time: number, progress: number):
       const h = height * flicker * layer.scale * (0.75 + (i % 3) * 0.15);
       flameTongue(ctx, x, y, r * 0.11 * layer.scale + 2, h, Math.sin(time * 5 + seed) * 3 * layer.scale);
     }
+    ctx.fill();
   }
   // Faint broken ember perimeter: the hitbox reads without looking like a debug circle.
   ctx.globalAlpha = base * fade * (0.35 + 0.15 * Math.sin(time * 6 + hazard.id));
@@ -1072,11 +1073,10 @@ function drawLaser(ctx: Context, enemy: Enemy): void {
 }
 
 /**
- * Attack telegraphs redrawn above the Dusk darkness or Fog haze: Marksman lasers, mortar and
+ * Attack telegraphs drawn above the Dusk darkness or Fog haze: Marksman lasers, mortar and
  * grenade impact rings, and charge lanes, so no hit lands unseen.
  */
-export function drawTelegraphs(ctx: Context, state: { hazards: readonly Hazard[]; enemies: readonly Enemy[] }, time: number): void {
-  for (const h of state.hazards) if (h.kind === 'mortar' || h.kind === 'grenade') drawHazard(ctx, h, time);
+export function drawTelegraphs(ctx: Context, state: { enemies: readonly Enemy[] }, time: number): void {
   for (const e of state.enemies) {
     if (e.hp <= 0 || e.spawnTime > 0) continue;
     if (e.chargeTell > 0) drawWarning(ctx, e, time);
@@ -1089,7 +1089,7 @@ export function drawTelegraphs(ctx: Context, state: { hazards: readonly Hazard[]
   }
 }
 
-export function drawEnemyGear(ctx: Context, enemy: Enemy, angle: number, time: number): void {
+export function drawEnemyGear(ctx: Context, enemy: Enemy, angle: number, time: number, drawAimLaser = true): void {
   const { kind, x, y, radius } = enemy;
   const hasOverlay = kind === 'shielder' || kind === 'marksman' || kind === 'grenadier'
     || kind === 'medic' || kind === 'bomber' || kind === 'suppressor'
@@ -1098,7 +1098,7 @@ export function drawEnemyGear(ctx: Context, enemy: Enemy, angle: number, time: n
 
   ctx.save();
   ctx.translate(x, y);
-  drawLaser(ctx, enemy);
+  if (drawAimLaser) drawLaser(ctx, enemy);
 
   ctx.rotate(angle);
   switch (kind) {
