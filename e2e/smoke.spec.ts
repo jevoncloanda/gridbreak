@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { BIOMES } from '../src/engine/data/biomes';
 import { assetFiles } from '../src/render/assets';
 
 const runURL = './?testWaveDuration=3';
@@ -36,16 +37,10 @@ async function observePlayer(page: Page) {
       if (this.canvas.id === 'arena' && image instanceof HTMLCanvasElement && image.dataset.layer === 'floor') {
         arenaTransforms.set(this, this.getTransform());
       }
-      if (this.canvas.id === 'arena' && image instanceof HTMLCanvasElement && image.dataset.layer === 'dusk') {
-        window.__gridbreakDuskFrames = (window.__gridbreakDuskFrames ?? 0) + 1;
-      }
       return Reflect.apply(drawImage, this, args);
     } as typeof proto.drawImage;
     proto.stroke = function (path?: Path2D) {
       const arena = arenaTransforms.get(this);
-      if (this.canvas.id === 'arena' && this.strokeStyle === '#73eaff' && Math.abs(this.lineWidth - 2.2) < 0.01) {
-        window.__gridbreakFlareChevronX = this.getTransform().e * this.canvas.clientWidth / this.canvas.width;
-      }
       if (arena && this.strokeStyle === '#73eaff') {
         window.__drawnPlayerX = arena.inverse().multiply(this.getTransform()).e;
       }
@@ -53,6 +48,30 @@ async function observePlayer(page: Page) {
       else stroke.call(this, path);
     };
   });
+}
+
+async function observeDusk(page: Page, trackFlare = false) {
+  await page.addInitScript(trackFlare => {
+    const proto = CanvasRenderingContext2D.prototype;
+    const { drawImage, stroke } = proto;
+    proto.drawImage = function (this: CanvasRenderingContext2D, ...args: unknown[]) {
+      const image = args[0];
+      if (this.canvas.id === 'arena' && image instanceof HTMLCanvasElement && image.dataset.layer === 'dusk') {
+        window.__gridbreakDuskFrames = (window.__gridbreakDuskFrames ?? 0) + 1;
+      }
+      Reflect.apply(drawImage, this, args);
+    } as typeof proto.drawImage;
+    if (!trackFlare) return;
+
+    proto.stroke = function (path?: Path2D) {
+      const { canvas, lineWidth, strokeStyle } = this;
+      if (canvas.id === 'arena' && strokeStyle === '#73eaff' && Math.abs(lineWidth - 2.2) < 0.01) {
+        window.__gridbreakFlareChevronX = this.getTransform().e * canvas.clientWidth / canvas.width;
+      }
+      if (path === undefined) Reflect.apply(stroke, this, []);
+      else stroke.call(this, path);
+    };
+  }, trackFlare);
 }
 
 const drawnX = (page: Page) => page.evaluate(() => window.__drawnPlayerX ?? NaN);
@@ -103,7 +122,6 @@ test.beforeEach(async ({ page }) => {
     // Reloads abort in-flight requests; real misses surface as HTTP errors above.
     if (request.failure()?.errorText !== 'net::ERR_ABORTED') messages.push(`request failed: ${request.url()}`);
   });
-  await observePlayer(page);
 });
 
 test.afterEach(({ page }) => {
@@ -118,6 +136,7 @@ async function expectImagesLoaded(page: Page, selector: string) {
 }
 
 test('play, move and dash, visit the shop, and retain the record', async ({ page, context, isMobile }) => {
+  await observePlayer(page);
   await page.goto(runURL);
   const title = page.getByRole('dialog', { name: 'GRIDBREAK' });
   await expect(title).toBeVisible();
@@ -497,7 +516,12 @@ test('sells a weapon at full inventory, verifies two-stage zero-scroll Armory, b
   await expect(wallet).toHaveText(String(before + refund));
 
   const next = shop.getByRole('button', { name: 'Start Wave 2' });
-  const samples = await page.evaluate(() => window.__gridbreakFrameWork!.length);
+  const samples = await page.evaluate(() => {
+    const frameWork = window.__gridbreakFrameWork!;
+    const count = frameWork.length;
+    frameWork.length = 0;
+    return count;
+  });
   expect(samples).toBeGreaterThan(0);
   if (isMobile) await next.tap();
   else {
@@ -505,9 +529,8 @@ test('sells a weapon at full inventory, verifies two-stage zero-scroll Armory, b
     await page.keyboard.press('Enter');
   }
   await expect(page.locator('[data-hud="wave"]')).toHaveText('Wave 2');
-  await page.waitForTimeout(1200);
-  // Main-thread work for the first frames of the wave, newest last.
-  const work = await page.evaluate(() => window.__gridbreakFrameWork!.slice(-60));
+  await page.waitForFunction(() => window.__gridbreakFrameWork!.length >= 60);
+  const work = await page.evaluate(() => window.__gridbreakFrameWork!.slice(0, 60));
   const worst = Math.max(...work);
   console.info(`wave-start frame work: worst ${worst.toFixed(1)} ms over ${work.length} frames`);
   expect(work.length).toBeGreaterThan(20);
@@ -559,6 +582,7 @@ test('PWA manifest and app icons resolve cleanly without 404s', async ({ request
 
 
 test('composites Dusk and places an off-screen flare chevron inside the right edge', async ({ page }) => {
+  await observeDusk(page, true);
   await page.goto('./?testWaveDuration=8&testDusk=1');
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.__gridbreakDuskFrames ?? 0)).toBeGreaterThan(5);
@@ -572,8 +596,63 @@ test('composites Dusk and places an off-screen flare chevron inside the right ed
   expect(worst).toBeLessThan(16);
 });
 
+test('announces Toxic from the Armory and draws acid rings after Dusk darkness', async ({ page }) => {
+  // This shared seed rolls Dusk on Wave 11. The victory hook leaves the real Armory transition intact.
+  await page.goto('./?seed=TOXIC11&testWaveDuration=8&testFullLoadout=8');
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  const arena = page.locator('#arena');
+  const { warningColor, activeColor } = BIOMES.toxic.hazard!;
+  await arena.evaluate((element, colors) => {
+    const canvas = element as HTMLCanvasElement;
+    const ctx = canvas.getContext('2d')!;
+    const { drawImage, stroke } = ctx;
+    let afterDusk = false;
+    ctx.drawImage = ((...args: unknown[]) => {
+      const image = args[0];
+      if (image instanceof HTMLCanvasElement) {
+        if (image.dataset.layer === 'floor') afterDusk = false;
+        if (image.dataset.layer === 'dusk') afterDusk = true;
+      }
+      Reflect.apply(drawImage, ctx, args);
+    }) as typeof drawImage;
+    ctx.stroke = (path?: Path2D) => {
+      if (afterDusk && ctx.strokeStyle === colors.warning && ctx.getLineDash().length) {
+        canvas.dataset.acidWarning = 'visible';
+      }
+      if (afterDusk && ctx.strokeStyle === colors.active && canvas.dataset.acidWarning === 'visible') {
+        ctx.drawImage = drawImage;
+        ctx.stroke = stroke;
+        // Start the timing window on the next frame, after removing both canvas observers.
+        requestAnimationFrame(() => {
+          window.__gridbreakFrameWork!.length = 0;
+          canvas.dataset.acidActive = 'visible';
+        });
+      }
+      if (path) stroke.call(ctx, path);
+      else Reflect.apply(stroke, ctx, []);
+    };
+  }, { warning: warningColor, active: activeColor });
+
+  await page.evaluate(() => window.__gridbreakEnd!('victory'));
+  await page.getByRole('button', { name: 'Continue Endless' }).click();
+  await page.getByRole('button', { name: 'Start Wave 11' }).click();
+  await expect(page.locator('[data-hud="wave"]')).toHaveText('Wave 11');
+  const sector = page.locator('[data-hud="sector"]');
+  await expect(sector).toContainText('Toxic sector');
+  await expect(page.locator('[data-hud="banner"]')).toContainText('DUSK');
+  await expectViewportFit(page, '[data-hud="sector"]');
+  await expect(arena).toHaveAttribute('data-acid-warning', 'visible');
+  await expect(arena).toHaveAttribute('data-acid-active', 'visible');
+  await expect(sector).toBeEmpty();
+  await page.waitForFunction(() => window.__gridbreakFrameWork!.length >= 45);
+  const worst = await page.evaluate(() => Math.max(...window.__gridbreakFrameWork!.slice(0, 45)));
+  console.info(`Toxic Dusk frame work: worst ${worst.toFixed(1)} ms over 45 frames`);
+  expect(worst).toBeLessThan(16);
+});
+
 for (const scenario of ['dusk', 'fog', 'heavy_rain', 'artillery'] as const) {
   test(`renders the ${scenario} scenario with fire FX inside the frame budget`, async ({ page, isMobile }) => {
+    if (scenario === 'dusk') await observeDusk(page);
     await page.goto(`./?seed=GB7K2M&testWaveDuration=8&testScenario=${scenario}`);
     await expect(page.locator('#arena')).toHaveAttribute('data-assets', 'ready');
     const play = page.getByRole('button', { name: 'Play', exact: true });

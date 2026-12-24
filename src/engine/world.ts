@@ -4,7 +4,7 @@ import { KICK_RADIUS, OPERATORS } from './data/classes';
 import { ITEM_TRIGGERS } from './data/items';
 import { rollWaveModifier, rollWaveObjective, SCENARIO } from './data/twists';
 import type { Body, Enemy, GameState, PickupKind, RelicId, Tier, Vec } from './types';
-import { CELL, CURB_WIDTH, hash4, worldFor, type Cell, type Structure, type World } from './worldgen';
+import { CELL, CURB_WIDTH, hash4, rectGap, worldFor, type Cell, type Structure, type World } from './worldgen';
 
 /*
  * World queries over the streamed cells: collision with walls (solid) and low cover,
@@ -70,6 +70,31 @@ export function rectDistance(r: Rect, x: number, y: number, normal?: Vec): numbe
     if (qx > qy) { normal.x = dx < 0 ? -1 : 1; normal.y = 0; } else { normal.x = 0; normal.y = dy < 0 ? -1 : 1; }
   }
   return Math.max(qx, qy);
+}
+
+/** Keep the warning footprint clear of walls, props and overhanging tree art. */
+export function hazardGroundClear(state: GameState, world: World, tile: Rect): boolean {
+  // The largest canopy extends up to 95 units from its trunk.
+  const canopyReach = 96;
+  const firstRow = Math.floor((tile.y0 - canopyReach) / CELL);
+  const lastRow = Math.floor((tile.y1 + canopyReach) / CELL);
+  const firstCol = Math.floor((tile.x0 - canopyReach) / CELL);
+  const lastCol = Math.floor((tile.x1 + canopyReach) / CELL);
+  for (let row = firstRow; row <= lastRow; row++) {
+    for (let col = firstCol; col <= lastCol; col++) {
+      const { walls, cover, trees, structures } = world.cell(col, row);
+      if (walls.some(wall => rectGap(tile, wall) === 0)) return false;
+      if (cover.some(piece => piece.rects.some(rect => rectGap(tile, rect) === 0))) return false;
+      for (const structure of structures) {
+        for (const { leaf } of structure.doors) {
+          if (leaf && rectGap(tile, leaf.rect) === 0) return false;
+        }
+      }
+      if (trees.some(tree => rectDistance(tile, tree.x, tree.y) < tree.radius * 1.35)) return false;
+    }
+  }
+  return !state.barrels.some(barrel => !barrel.exploded
+    && rectDistance(tile, barrel.x, barrel.y) < barrel.radius);
 }
 
 /** Breach & Clear reinforces doors: they take twice the damage to break this wave. */

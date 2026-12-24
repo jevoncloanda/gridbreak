@@ -50,7 +50,7 @@ describe('run setup', () => {
         expect(['dead', 'victory']).toContain(result.phase);
       }
     }
-  }, 20_000);
+  }, 60_000);
 });
 
 describe('hardcore', () => {

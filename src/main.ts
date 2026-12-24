@@ -21,7 +21,7 @@ import { showMenu } from './ui/menus';
 import { readSeedParam, replaceSeedParam, seedLink } from './ui/share';
 import { dailySeedCode, randomSeedCode, seedFromCode, utcDateKey } from './engine/seed';
 import { PwaInstall } from './ui/pwa';
-import { landmarkAt } from './engine/world';
+import { landmarkAt, pathCells } from './engine/world';
 import { requestLandscapeLock, RotateGuard } from './ui/rotate';
 import { showShop } from './ui/shop-ui';
 import { TouchControls } from './ui/touch';
@@ -58,12 +58,13 @@ for (const gesture of ['pointerdown', 'touchend', 'click', 'keydown'] as const) 
 }
 document.addEventListener('visibilitychange', () => synth.recover());
 window.addEventListener('pageshow', () => synth.recover());
-let state = createGame(1, override);
-let title = true, paused = false, dash = false, accumulator = 0, loading = true;
-let tally: RunTally = { kills: 0, won: false };
 /** A `?seed=` code from a shared link stays locked on the title screen until cleared. */
 let sharedCode = readSeedParam(location.search);
 let runCode = sharedCode ?? randomCode();
+// Preview the first run's terrain so Play can reuse chunks already drawn behind the title.
+let state = createGame(seedFromCode(runCode), override);
+let title = true, paused = false, dash = false, accumulator = 0, loading = true;
+let tally: RunTally = { kills: 0, won: false };
 /** The UTC date of the current Daily Challenge run, or null for a normal run. */
 let runDaily: string | null = null;
 /** Medals first unlocked during the current run, shown on its Run Breakdown. */
@@ -82,10 +83,15 @@ function checkBadges(): void {
 loadAssets().then(assets => {
   canvas.setAssets(assets);
   canvas.prewarm(ctx => effects.prewarm(ctx));
-  loading = false;
-  if (title) refresh();
+  // Let the title redraw its chunks with decoded art before enabling Play.
+  requestAnimationFrame(() => {
+    // The new run can also reuse the generated cells' walkability data.
+    if (title) pathCells(state, state.player.x, state.player.y);
+    loading = false;
+    if (title) refresh();
+  });
 });
-/** Test-only frame-work samples (ms of main-thread JS per frame), enabled with ?testWaveDuration. */
+/** Test-only gameplay frame work in main-thread milliseconds, enabled with ?testWaveDuration. */
 const frameWork: number[] | undefined = override !== undefined ? [] : undefined;
 if (frameWork) (window as Window & { __gridbreakFrameWork?: number[] }).__gridbreakFrameWork = frameWork;
 /** Test-only: end the current wave as a death or a Wave 10 victory, as the frame loop would. */
@@ -128,8 +134,11 @@ function musicMode(): MusicMode {
   for (const e of state.enemies) if (e.kind === 'apex' && e.hp > 0 && (e.phase2 || e.bonded)) return 'tense';
   return 'combat';
 }
-/** Play / Restart: the shared seed while one is locked, otherwise a fresh random map. */
-function restart() { startRun(sharedCode ?? randomCode(), null); }
+/** Play uses the previewed map. Restart rolls a new map when the seed is unlocked. */
+function restart() {
+  const code = sharedCode ?? (title ? runCode : randomCode());
+  startRun(code, null);
+}
 function startRun(code: string, daily: string | null) {
   requestLandscapeLock();
   // Bank an abandoned run's kills before replacing it.
@@ -221,7 +230,16 @@ function refresh() {
     shake: () => { save.shake = !save.shake; writeSave(save); refresh(); },
     endless: () => { continueEndless(state); refresh(); },
     daily: () => { const date = today(); startRun(dailySeedCode(date), date); },
-    clearSeed: () => { sharedCode = null; replaceSeedParam(null); refresh(); },
+    clearSeed: () => {
+      sharedCode = null;
+      replaceSeedParam(null);
+      if (title) {
+        runCode = randomCode();
+        state = createGame(seedFromCode(runCode), override);
+        if (!loading) pathCells(state, state.player.x, state.player.y);
+      }
+      refresh();
+    },
     playAgain: () => startRun(randomCode(), null),
     replay: () => startRun(runCode, runDaily),
     loadout: choice => { Object.assign(save, choice); writeSave(save); },
@@ -253,7 +271,8 @@ function frame(now: number) {
   const started = performance.now();
   const elapsed = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
-  if (running()) {
+  const activeAtStart = running();
+  if (activeAtStart) {
     // Spawns land just outside whatever this screen shows.
     state.view = viewExtent(canvasElement.clientWidth || 1280, canvasElement.clientHeight || 720);
     const stopped = Math.min(elapsed, effects.hitStop);
@@ -317,7 +336,7 @@ function frame(now: number) {
     scorches, threats: running(),
   }, ctx => effects.draw(ctx), (ctx, view) => effects.drawDecals(ctx, view));
   hud.updateMap(state);
-  if (frameWork) {
+  if (frameWork && activeAtStart) {
     frameWork.push(performance.now() - started);
     if (frameWork.length > 600) frameWork.splice(0, frameWork.length - 600);
   }

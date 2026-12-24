@@ -1,3 +1,4 @@
+import type { BiomeState } from './biomes';
 import type { Destructible, Surface } from './data/structures';
 import type { Random } from './rng';
 export interface Vec { x: number; y: number }
@@ -67,6 +68,7 @@ export type RunPhase = 'wave' | 'shop' | 'victory' | 'dead';
 export type Difficulty = 'standard' | 'hardcore';
 export interface GameState {
   rng: Random; /** Seeds the procedural world; equal to the run seed. */ worldSeed: number;
+  biome: BiomeState;
   player: Player; enemies: Enemy[]; projectiles: Projectile[]; gems: Gem[]; pickups: Pickup[]; barrels: Barrel[]; hazards: Hazard[];
   propDamage: Map<string, { hp: number; time: number; prop: Destructible }>; crateSalvage: number;
   shop: Shop; phase: RunPhase; waveClearRemaining?: number; waveDurationOverride?: number; events?: FrameEvent[];
