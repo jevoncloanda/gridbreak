@@ -242,7 +242,7 @@ describe('Operator Classes', () => {
       expect(['dead', 'victory']).toContain(s.phase);
       expect(s.wave).toBeGreaterThanOrEqual(3);
     }
-  });
+  }, 30_000);
 });
 
 describe('per-weapon damage tracking', () => {

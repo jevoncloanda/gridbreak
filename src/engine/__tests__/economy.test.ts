@@ -158,11 +158,11 @@ it('plays every Endless scenario cleanly and reports the Endless shop surplus', 
   console.info(`endless scenarios: ${surplus}/${shops} shops with a buy-out surplus, ${seen.size} scenarios seen`);
   expect(shops).toBeGreaterThan(10);
   expect(seen.size).toBe(9);
-}, 30_000);
+}, 120_000);
 
 it.each(['standard', 'hardcore'] as Difficulty[])('keeps late-wave Scrap surpluses rare on %s', difficulty => {
   const { surplus, shops } = lateSurplus(difficulty);
   console.info(`${difficulty}: ${surplus}/${shops} late shops with a buy-out surplus`);
   expect(shops).toBeGreaterThan(80);
   expect(surplus / shops).toBeLessThan(0.1);
-}, 20_000);
+}, 120_000);

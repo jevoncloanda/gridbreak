@@ -1,3 +1,4 @@
+import { beginBiomeWave } from './biomes';
 import { ITEM_EFFECT, ITEMS } from './data/items';
 import { relicBonus } from './data/relics';
 import { WEAPONS } from './data/weapons';
@@ -173,6 +174,7 @@ export function leaveShop(state: GameState): boolean {
   state.hazards.length = 0;
   state.player.shield = relicBonus(state.player.relics, 'kevlar_rig')?.shield ?? 0;
   state.phase = 'wave';
+  beginBiomeWave(state);
   spawnWaveFeatures(state);
   return true;
 }

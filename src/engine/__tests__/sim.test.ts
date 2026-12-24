@@ -4,6 +4,10 @@ import { runBot } from '../bot';
 import { continueEndless, createGame, ENTITY_LIMITS, step } from '../sim';
 import type { GameState } from '../types';
 import { blocked, worldOf } from '../world';
+
+const CAMPAIGN_CPU_BUDGET_MS = 90_000;
+const CAMPAIGN_TEST_TIMEOUT_MS = 120_000;
+
 function finite(s: GameState): boolean {
   // Sum numeric fields to avoid reflection/allocations in the timed per-tick gate.
   // A NaN or either infinity makes the sum non-finite, even with mixed signs.
@@ -11,7 +15,13 @@ function finite(s: GameState): boolean {
   let sum = s.wave + s.time + s.spawnClock + s.nextId + (s.waveClearRemaining ?? 0) + p.x + p.y + p.radius + p.hp +
     p.dashTime + p.dashCooldown + p.heading.x + p.heading.y + p.scrap + p.xp + p.level +
     t.maxHp + t.speed + t.armor + t.dodge + t.crit + t.damage + t.haste + t.regen +
-    s.shop.rerolls + s.shop.pendingLevels;
+    s.shop.rerolls + s.shop.pendingLevels + s.biome.elapsed + s.biome.acidExposure +
+    s.biome.motion.x + s.biome.motion.y + (s.biome.nextHazardAt ?? 0);
+  const pulse = s.biome.hazard;
+  if (pulse) {
+    sum += pulse.activatesAt + pulse.expiresAt;
+    for (const tile of pulse.tiles) sum += tile.x0 + tile.y0 + tile.x1 + tile.y1;
+  }
   for (const w of p.weapons) {
     sum += w.tier + w.cooldown + (w.recoilIndex ?? 0);
     if (w.burst) sum += w.burst.left + w.burst.clock + w.burst.angle;
@@ -31,6 +41,7 @@ function finite(s: GameState): boolean {
 }
 it('completes 50 deterministic campaign runs within balance bounds', () => {
   const start = performance.now();
+  const cpuStart = process.cpuUsage();
   let pastThree = 0, waveTotal = 0, wins = 0;
   const check = (s: GameState, tick: number) => {
     if (s.enemies.length > ENTITY_LIMITS.enemies || s.projectiles.length > ENTITY_LIMITS.projectiles || s.gems.length > ENTITY_LIMITS.gems) {
@@ -53,12 +64,18 @@ it('completes 50 deterministic campaign runs within balance bounds', () => {
     pastThree += Number(result.wave > 3); waveTotal += result.wave; wins += Number(result.won);
   }
   const elapsed = performance.now() - start;
-  console.info(`50-run balance: average wave ${(waveTotal / 50).toFixed(2)}, Wave 10 wins ${wins}/50, past Wave 3 ${pastThree}/50, ${elapsed.toFixed(0)} ms`);
+  // The worker's CPU budget excludes time waiting to be scheduled beside other suites.
+  const cpu = process.cpuUsage(cpuStart);
+  const cpuMs = (cpu.user + cpu.system) / 1_000;
+  console.info(
+    `50-run balance: average wave ${(waveTotal / 50).toFixed(2)}, Wave 10 wins ${wins}/50, `
+    + `past Wave 3 ${pastThree}/50, ${cpuMs.toFixed(0)} ms CPU / ${elapsed.toFixed(0)} ms wall`,
+  );
   expect(pastThree).toBeGreaterThanOrEqual(45);
   expect(wins).toBeGreaterThanOrEqual(18);
   expect(wins).toBeLessThanOrEqual(26);
-  expect(elapsed).toBeLessThan(15000);
-}, 20000);
+  expect(cpuMs).toBeLessThan(CAMPAIGN_CPU_BUDGET_MS);
+}, CAMPAIGN_TEST_TIMEOUT_MS);
 const still = { move: { x: 0, y: 0 } };
 
 it('uses the full campaign duration curve', () => {

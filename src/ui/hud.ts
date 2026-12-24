@@ -1,3 +1,4 @@
+import { BIOMES, SECTOR_PROGRESSION, type BiomeId } from '../engine/data/biomes';
 import { WAVE_MODIFIERS } from '../engine/data/twists';
 import { COUNTDOWN_SECONDS, waveDefinition } from '../engine/data/waves';
 import { DASH_COOLDOWN, enemyMaxHp } from '../engine/sim';
@@ -25,6 +26,7 @@ export class Hud {
   private readonly buff: HTMLElement;
   private readonly twist: HTMLElement;
   private readonly banner: HTMLElement;
+  private readonly sector: HTMLElement;
   private readonly zone: HTMLElement;
   private readonly muteButton: HTMLButtonElement;
   private readonly bossRoot: HTMLElement;
@@ -36,6 +38,7 @@ export class Hud {
   private readonly xp: Meter;
   private readonly dash: Meter;
   private muted: boolean | undefined;
+  private announcedBiome: BiomeId | undefined;
   private lastZone: string | undefined;
   private zoneUntil = 0;
   private readonly minimap = new Minimap();
@@ -58,6 +61,7 @@ export class Hud {
         </div>
       </div>
       <p class="hud-banner" data-hud="banner" hidden></p>
+      <p class="hud-sector" data-hud="sector" role="status"></p>
       <p class="hud-zone" data-hud="zone" hidden></p>`;
     const get = <T extends HTMLElement = HTMLElement>(key: string) => root.querySelector<T>(`[data-hud="${key}"]`)!;
     this.wave = get('wave');
@@ -67,6 +71,7 @@ export class Hud {
     this.buff = get('buff');
     this.twist = get('twist');
     this.banner = get('banner');
+    this.sector = get('sector');
     this.zone = get('zone');
     this.muteButton = get('mute');
     get<HTMLButtonElement>('pause').onclick = actions.pause;
@@ -115,6 +120,7 @@ export class Hud {
     const showBanner = Boolean(mod && state.time < 3.4);
     this.banner.hidden = !showBanner;
     if (showBanner && mod) text(this.banner, `${mod.name.toUpperCase()} — ${mod.blurb}`);
+    this.updateSector(state);
 
     const label = landmarkAt(state);
     if (label && label !== this.lastZone) {
@@ -152,6 +158,23 @@ export class Hud {
       this.muteButton.setAttribute('aria-pressed', String(muted));
       this.muteButton.innerHTML = muted ? MUTED_ICON : SOUND_ICON;
     }
+  }
+
+  private updateSector({ biome, phase }: GameState): void {
+    const visible = phase === 'wave' && biome.id !== biome.previous
+      && biome.elapsed < SECTOR_PROGRESSION.toastDuration;
+    if (!visible) {
+      if (this.announcedBiome !== undefined) {
+        this.announcedBiome = undefined;
+        text(this.sector, '');
+      }
+      return;
+    }
+    if (this.announcedBiome === biome.id) return;
+    this.announcedBiome = biome.id;
+    const { name, hint, palette } = BIOMES[biome.id];
+    this.sector.style.color = palette.accent;
+    text(this.sector, hint ? `${name} sector · ${hint}` : `${name} sector`);
   }
 
   /** Redraws the minimap; cheap enough to call every frame (it skips alternate frames). */

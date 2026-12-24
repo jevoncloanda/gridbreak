@@ -1,3 +1,4 @@
+import { advanceBiome, applyBiomeDamage, biomeIceMotion, createBiomeState, pickBiomeEnemy } from './biomes';
 import { damageBarrelsInRadius, tickCombat, damagePlayer } from "./combat";
 import {
   BOND_HEAL, BOND_RATE, BREACHER_RECOVERY, bossEncounter, isBossWave, MAX_HAZARDS, MORTAR_PUSH_COOLDOWN, MORTAR_PUSH_RANGE,
@@ -37,7 +38,7 @@ export function createGame(seed = 1, waveDurationOverride?: number, setup: RunSe
   const start = worldFor(worldSeed).start;
   const maxHp = Math.round(100 * op.maxHpScale);
   const state: GameState = {
-    rng: mulberry32(seed), worldSeed,
+    rng: mulberry32(seed), worldSeed, biome: createBiomeState(),
     player: {
       x: start.x, y: start.y, radius: 14, hp: maxHp,
       stats: { maxHp, speed: 240 * op.speedScale, armor: op.armor, dodge: 0, crit: 0.05 + op.crit, damage: 1, haste: 1, regen: 0 },
@@ -139,15 +140,20 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
     if (p.items.includes('flashbang_belt')) flashbang(state, p.x - p.heading.x * 30, p.y - p.heading.y * 30);
   }
   const dash = Math.min(dt, p.dashTime);
+  const walk = dt - dash;
   const moveSpeed = p.stats.speed * (p.overclockTime > 0 ? 1.12 : 1) * ((p.breachTime ?? 0) > 0 ? ITEM_TRIGGERS.breacherBoots.speed : 1);
+  const slide = state.biome.hazard && biomeIceMotion(state, move, moveSpeed, previousTime, walk);
+  const motionX = slide ? slide.x : move.x * moveSpeed;
+  const motionY = slide ? slide.y : move.y * moveSpeed;
   const fromX = p.x, fromY = p.y;
-  p.x += p.heading.x * 830 * dash + move.x * moveSpeed * (dt - dash);
-  p.y += p.heading.y * 830 * dash + move.y * moveSpeed * (dt - dash);
+  p.x += p.heading.x * 830 * dash + motionX * walk;
+  p.y += p.heading.y * 830 * dash + motionY * walk;
   clampBody(state, p);
   const velocity = p.velocity ??= { x: 0, y: 0 };
   velocity.x = (p.x - fromX) / dt; velocity.y = (p.y - fromY) / dt;
   if (p.relics.recon_uplink) tickRecon(state, dt);
   tickEnemies(state, dt);
+  if (state.biome.hazard) applyBiomeDamage(state, previousTime, dash);
   tickHazards(state, dt, dash >= dt);
   tickObjective(state, dt);
   // Straggler checks run four times a second; nobody needs frame-exact culling.
@@ -190,6 +196,7 @@ export function step(state: GameState, input: InputSnapshot, dt = FIXED_DT): voi
       state.events.push({ type: 'countdown' });
     }
   }
+  if (state.phase === 'wave' && state.waveClearRemaining === undefined) advanceBiome(state, dt);
 }
 
 export const ENTITY_LIMITS = { enemies: 96, projectiles: 512, gems: 192 } as const;
@@ -365,7 +372,7 @@ function spawnWave(s: GameState, wave: WaveDefinition, duration: number, dt: num
   const pressure = s.wave <= 4 && s.waveDurationOverride === undefined && duration - s.time <= 8 ? 0.92 : 1;
   s.spawnClock += wave.interval * pressure / DIFFICULTIES[s.difficulty].spawnRate;
   const roster = modifiedRoster(wave.roster, s.wave, s.waveModifier);
-  const kind = roster[Math.floor(s.rng.next() * roster.length)];
+  const kind = pickBiomeEnemy(s.biome.id, roster, s.rng.next());
   spawnPoint(s, ENEMIES[kind].radius, spawnAt);
   spawn(s, kind, spawnAt.x, spawnAt.y, wave);
 }
@@ -841,6 +848,7 @@ function adrenalineHeal(s: GameState): void {
 
 function beginWaveClear(s: GameState): void {
   s.enemies.length = s.projectiles.length = s.hazards.length = s.turrets.length = 0;
+  s.biome.hazard = null;
   s.player.dashTime = 0;
   if (s.waveDurationOverride !== undefined) finishWave(s);
   else s.waveClearRemaining = WAVE_CLEAR_DURATION;

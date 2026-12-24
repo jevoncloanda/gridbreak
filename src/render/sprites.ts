@@ -142,8 +142,18 @@ export function drawWarning(ctx: Context, enemy: Enemy, time: number): void {
   ctx.restore();
 }
 
+/** Retain a dark edge around bright entity rings on tinted floors and hazard fills. */
+function strokeBaseOutline(ctx: Context, tint: number): void {
+  if (!tint) return;
+  ctx.globalAlpha = Math.min(1, tint * 1.5);
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
 /** Ground ring that tags each archetype by colour beneath its sprite. */
-export function drawEnemyBase(ctx: Context, enemy: Enemy, time: number): void {
+export function drawEnemyBase(ctx: Context, enemy: Enemy, time: number, tint = 0): void {
   const { color } = ENEMY_STYLE[enemy.kind];
   ctx.save();
   ctx.translate(enemy.x, enemy.y);
@@ -159,6 +169,7 @@ export function drawEnemyBase(ctx: Context, enemy: Enemy, time: number): void {
     ctx.fillStyle = `rgba(255, 60, 90, ${0.12 + 0.1 * pulse})`;
     ctx.fill();
     polygon(ctx, arch === 'packmaster' ? 6 : 8, enemy.radius + 9, time * 0.7);
+    strokeBaseOutline(ctx, tint);
     ctx.lineWidth = 3;
     ctx.strokeStyle = ringCol;
     ctx.setLineDash([10, 6]);
@@ -201,6 +212,7 @@ export function drawEnemyBase(ctx: Context, enemy: Enemy, time: number): void {
     }
   } else {
     ring(ctx, 0, 0, enemy.radius + 2);
+    strokeBaseOutline(ctx, tint);
     ctx.lineWidth = 2;
     ctx.strokeStyle = enemy.rallyTime && enemy.rallyTime > 0 ? '#facc15' : color;
     ctx.globalAlpha = 0.75;
@@ -326,7 +338,7 @@ export function drawEnemyVector(ctx: Context, enemy: Enemy, time: number, flash:
  * Player ground ring and dash trail. Drawn with the transform translated to the
  * player position; the browser smoke test reads that transform to locate the player.
  */
-export function drawPlayerBase(ctx: Context, player: Player, time: number): void {
+export function drawPlayerBase(ctx: Context, player: Player, time: number, tint = 0): void {
   ctx.save();
   ctx.translate(player.x, player.y);
   const heading = Math.atan2(player.heading.y, player.heading.x);
@@ -354,6 +366,7 @@ export function drawPlayerBase(ctx: Context, player: Player, time: number): void
   ring(ctx, 0, 0, r + 5);
   ctx.fillStyle = 'rgba(115, 234, 255, 0.1)';
   ctx.fill();
+  strokeBaseOutline(ctx, tint);
   ctx.lineWidth = 2;
   ctx.strokeStyle = PLAYER_RING;
   ctx.stroke();
@@ -862,6 +875,10 @@ export function drawDestructible(ctx: Context, prop: Destructible, damage: numbe
       ctx.moveTo(x + w * 0.47, y + h * 0.56);
       ctx.lineTo(x + w * 0.36, y + h * 0.96);
     }
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.strokeStyle = '#e7ab76';
+    ctx.lineWidth = 1;
     ctx.stroke();
   }
 }

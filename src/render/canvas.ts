@@ -6,6 +6,7 @@ import type { Enemy, GameState, Hazard, Vec, WeaponId } from '../engine/types';
 import { lineBlocked, worldOf } from '../engine/world';
 import { CELL, type Structure, type World } from '../engine/worldgen';
 import { CHARACTER_DIAMETER, WEAPON_POSE, type Assets } from './assets';
+import { drawBiomeAtmosphere, drawHazardTiles } from './biomes';
 import { PLAYER_FLASH_ID } from './effects';
 import { DuskLighting, FogLayer, RainLayer } from './lighting';
 import { ThreatChevrons } from './threats';
@@ -185,6 +186,7 @@ export class ArenaCanvas {
       ctx.imageSmoothingEnabled = true;
       ctx.setTransform(scaleX, 0, 0, scaleY, -left * scaleX, -top * scaleY);
       this.drawChunks(world, view);
+      const tint = drawBiomeAtmosphere(ctx, state, view, this.time);
       ctx.beginPath();
       const nearby = this.structuresNear(world, view);
       this.shadeRooms(state, nearby, view, step);
@@ -198,7 +200,8 @@ export class ArenaCanvas {
       }
       const mod = state.waveModifier;
       const obscured = mod === 'dusk' || mod === 'fog';
-      this.drawEntities(state, step, fx, world, obscured);
+      if (state.biome.hazard) drawHazardTiles(ctx, state, view, obscured ? 'ground' : 'all');
+      this.drawEntities(state, step, fx, world, obscured, tint);
       this.drawCanopies(state, world, view, step);
       if (obscured) {
         if (mod === 'dusk') this.dusk.draw(ctx, state, view, width, height, fx, this.time);
@@ -206,6 +209,7 @@ export class ArenaCanvas {
         // Attack telegraphs always read above the darkness or haze: no cheap unseen hits.
         ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = 'source-over';
+        if (state.biome.hazard) drawHazardTiles(ctx, state, view, 'marker');
         for (const h of state.hazards) if (impactRing(h) && hazardVisible(h, view)) drawHazard(ctx, h, this.time);
         drawTelegraphs(ctx, state, this.time);
       }
@@ -355,7 +359,14 @@ export class ArenaCanvas {
     }
   }
 
-  private drawEntities(state: GameState, dt: number, fx: FrameFx, world: World, obscured: boolean): void {
+  private drawEntities(
+    state: GameState,
+    dt: number,
+    fx: FrameFx,
+    world: World,
+    obscured: boolean,
+    tint: number,
+  ): void {
     const { ctx, time, assets } = this;
     const { player } = state;
     const flash = fx.flash;
@@ -371,9 +382,9 @@ export class ArenaCanvas {
     }
     if (state.objective) drawObjective(ctx, state.objective, time);
     for (const enemy of live) if (enemy.kind === 'apex') drawTethers(ctx, enemy, live, time);
-    for (const enemy of live) drawEnemyBase(ctx, enemy, time);
+    for (const enemy of live) drawEnemyBase(ctx, enemy, time, tint);
     for (const turret of state.turrets) drawTurret(ctx, turret, time);
-    drawPlayerBase(ctx, player, time);
+    drawPlayerBase(ctx, player, time, tint);
     for (const enemy of live) drawShadow(ctx, enemy.x, enemy.y, enemy.radius);
     drawShadow(ctx, player.x, player.y, player.radius);
     const scrap = assets?.tiles.scrap[0];
