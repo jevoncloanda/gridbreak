@@ -154,16 +154,24 @@ export class ArenaCanvas {
   draw(state: GameState, dt: number, fx: FrameFx = {}, overlay?: (ctx: CanvasRenderingContext2D) => void,
     underlay?: (ctx: CanvasRenderingContext2D, view: Rect) => void): void {
     const { canvas, ctx } = this;
-    const width = canvas.clientWidth, height = canvas.clientHeight;
+    const { width, height } = canvas.getBoundingClientRect();
     if (width <= 0 || height <= 0) return;
-    // Sprites and tiles are 1x art, so backing stores past 2x add fill cost without detail.
-    const dpr = Math.min(2, canvas.ownerDocument.defaultView?.devicePixelRatio || 1);
+    const dpr = canvas.ownerDocument.defaultView?.devicePixelRatio || 1;
     const pixelWidth = Math.max(1, Math.round(width * dpr));
     const pixelHeight = Math.max(1, Math.round(height * dpr));
     if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
     if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
-    const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
     this.frameStart = performance.now();
+    // Clear in backing pixels before camera scaling, then lay opaque grass under every chunk.
+    // Biome fades, weather and effect passes may all draw with partial alpha.
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = PALETTE.grass;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
     this.time += step;
     this.frame++;
 
@@ -275,13 +283,18 @@ export class ArenaCanvas {
     const g = canvas.getContext('2d');
     if (g) {
       g.setTransform(1, 0, 0, 1, -x, -y);
-      g.clearRect(x, y, CHUNK, CHUNK);
+      g.globalAlpha = 1;
+      g.globalCompositeOperation = 'source-over';
       g.save();
-      g.beginPath();
-      g.rect(x, y, CHUNK, CHUNK);
-      g.clip();
-      paintWorld(g, { x0: x, y0: y, x1: x + CHUNK, y1: y + CHUNK }, world, this.assets);
-      g.restore();
+      try {
+        g.beginPath();
+        g.rect(x, y, CHUNK, CHUNK);
+        g.clip();
+        // paintWorld starts with an opaque fill, including when a chunk canvas is recycled.
+        paintWorld(g, { x0: x, y0: y, x1: x + CHUNK, y1: y + CHUNK }, world, this.assets);
+      } finally {
+        g.restore();
+      }
     }
     this.bakes++;
     const chunk = { x, y, canvas };

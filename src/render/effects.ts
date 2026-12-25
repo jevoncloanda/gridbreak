@@ -288,12 +288,15 @@ export class Effects {
   drawDecals(ctx: CanvasRenderingContext2D, view: { x0: number; y0: number; x1: number; y1: number }): void {
     if (!this.decalCount) return;
     ctx.save();
-    for (let i = 0; i < this.decalCount; i++) {
-      const d = this.decals[i];
-      if (d.x < view.x0 - 40 || d.x > view.x1 + 40 || d.y < view.y0 - 40 || d.y > view.y1 + 40) continue;
-      this.drawDecal(ctx, d);
+    try {
+      for (let i = 0; i < this.decalCount; i++) {
+        const d = this.decals[i];
+        if (d.x < view.x0 - 40 || d.x > view.x1 + 40 || d.y < view.y0 - 40 || d.y > view.y1 + 40) continue;
+        this.drawDecal(ctx, d);
+      }
+    } finally {
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   private drawDecal(ctx: CanvasRenderingContext2D, d: Decal): void {
@@ -347,114 +350,120 @@ export class Effects {
   // Draw in world space; the caller applies offset to the camera transform.
   draw(ctx: CanvasRenderingContext2D): void {
     ctx.save();
-    const alpha = ctx.globalAlpha;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (let i = 0; i < this.traces.count; i++) this.drawTrace(ctx, this.traces.entries[i], alpha);
-    for (let i = 0; i < this.rings.count; i++) {
-      const ring = this.rings.entries[i], fade = ring.life / ring.duration;
-      ctx.globalAlpha = fade;
-      ctx.strokeStyle = '#b8e5ff';
-      ctx.lineWidth = 1.5 + fade * 3;
-      ctx.beginPath();
-      ctx.arc(ring.x, ring.y, ring.radius * (1 - fade * 0.88), 0, TAU);
-      ctx.stroke();
-    }
-    for (let i = 0; i < this.cleaves.count; i++) {
-      // Breaching Axe: a crisp 140° swipe, a bright leading edge over a pale fan.
-      const c = this.cleaves.entries[i], t = 1 - c.life / c.duration, half = 70 * Math.PI / 180;
-      const from = c.angle - half, sweep = from + half * 2 * Math.min(1, t * 1.6);
-      ctx.globalAlpha = alpha * (1 - t) * 0.35;
-      ctx.fillStyle = '#f3ead2';
-      ctx.beginPath();
-      ctx.moveTo(c.x, c.y);
-      ctx.arc(c.x, c.y, c.radius, from, sweep);
-      ctx.closePath();
-      ctx.fill();
-      ctx.globalAlpha = alpha * (1 - t);
-      ctx.strokeStyle = '#fffaf0';
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      ctx.arc(c.x, c.y, c.radius * 0.92, from, sweep);
-      ctx.stroke();
-    }
-    for (let i = 0; i < this.enrages.count; i++) {
-      const p = this.enrages.entries[i], t = 1 - p.life / p.duration;
-      ctx.globalAlpha = alpha * (1 - t);
-      ctx.strokeStyle = p.bonded ? '#ff2d4a' : '#ff6b5a';
-      ctx.lineWidth = 6 * (1 - t) + 1;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 40 + t * 190, 0, TAU);
-      ctx.stroke();
-    }
-    for (let i = 0; i < this.casings.count; i++) {
-      const c = this.casings.entries[i], t = 1 - c.life / c.duration;
-      const x = c.x, y = c.y - 11 * Math.sin(t * Math.PI);
-      const angle = c.angle + t * 5, length = c.shell ? 4 : 2.5;
-      ctx.globalAlpha = 0.95;
-      ctx.strokeStyle = c.shell ? '#bb4034' : '#deb46a';
-      ctx.lineWidth = c.shell ? 2.4 : 1.4;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + Math.cos(angle) * length, y + Math.sin(angle) * length);
-      ctx.stroke();
-    }
-    for (let i = 0; i < this.particles.count; i++) {
-      const p = this.particles.entries[i];
-      const fade = p.life / p.duration;
-      ctx.globalAlpha = alpha * fade;
-      ctx.fillStyle = p.color;
-      const size = p.size * (0.4 + 0.6 * fade);
-      if (p.shape === 'smoke') {
-        ctx.globalAlpha *= 0.32;
+    try {
+      const alpha = ctx.globalAlpha;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (let i = 0; i < this.traces.count; i++) this.drawTrace(ctx, this.traces.entries[i], alpha);
+      for (let i = 0; i < this.rings.count; i++) {
+        const ring = this.rings.entries[i], fade = ring.life / ring.duration;
+        ctx.globalAlpha = fade;
+        ctx.strokeStyle = '#b8e5ff';
+        ctx.lineWidth = 1.5 + fade * 3;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size * (2.4 - fade * 1.4), 0, TAU);
-        ctx.fill();
-      } else if (p.shape === 'dust') {
-        ctx.globalAlpha *= 0.54;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size * (2.6 - fade), 0, TAU);
-        ctx.fill();
-      } else if (p.shape === 'spark' || p.shape === 'splinter') {
-        const trail = p.shape === 'spark' ? 0.045 : 0.024;
-        ctx.strokeStyle = p.color;
-        ctx.lineWidth = p.shape === 'spark' ? 1.2 : size * 0.65;
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(p.x - p.vx * trail, p.y - p.vy * trail);
+        ctx.arc(ring.x, ring.y, ring.radius * (1 - fade * 0.88), 0, TAU);
         ctx.stroke();
-      } else ctx.fillRect(p.x - size / 2, p.y - size / 2, size, size);
-    }
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = '#1d1c18';
-    let font = '';
-    for (let i = 0; i < this.numbers.count; i++) {
-      const n = this.numbers.entries[i];
-      ctx.globalAlpha = alpha * Math.min(1, 2 * n.life / n.duration);
-      // Font assignment re-parses the string, so only set it when it changes.
-      const next = n.crit ? 'bold 19px monospace' : 'bold 13px monospace';
-      if (next !== font) ctx.font = font = next;
-      ctx.fillStyle = n.crit ? GOLD : WHITE;
-      if (n.crit) {
-        // Crits pop: a quick overshoot from 1.6x back to 1x over the first 0.12 s, with a bolder outline.
-        const age = n.duration - n.life;
-        const pop = age < 0.12 ? 1 + 0.6 * (1 - age / 0.12) : 1;
-        ctx.save();
-        ctx.translate(n.x, n.y);
-        ctx.scale(pop, pop);
-        ctx.lineWidth = 4.5;
-        ctx.strokeStyle = '#2a1404';
-        ctx.strokeText(n.text, 0, 0);
-        ctx.fillText(n.text, 0, 0);
-        ctx.restore();
-        continue;
       }
-      ctx.strokeText(n.text, n.x, n.y);
-      ctx.fillText(n.text, n.x, n.y);
+      for (let i = 0; i < this.cleaves.count; i++) {
+        // Breaching Axe: a crisp 140° swipe, a bright leading edge over a pale fan.
+        const c = this.cleaves.entries[i], t = 1 - c.life / c.duration, half = 70 * Math.PI / 180;
+        const from = c.angle - half, sweep = from + half * 2 * Math.min(1, t * 1.6);
+        ctx.globalAlpha = alpha * (1 - t) * 0.35;
+        ctx.fillStyle = '#f3ead2';
+        ctx.beginPath();
+        ctx.moveTo(c.x, c.y);
+        ctx.arc(c.x, c.y, c.radius, from, sweep);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = alpha * (1 - t);
+        ctx.strokeStyle = '#fffaf0';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, c.radius * 0.92, from, sweep);
+        ctx.stroke();
+      }
+      for (let i = 0; i < this.enrages.count; i++) {
+        const p = this.enrages.entries[i], t = 1 - p.life / p.duration;
+        ctx.globalAlpha = alpha * (1 - t);
+        ctx.strokeStyle = p.bonded ? '#ff2d4a' : '#ff6b5a';
+        ctx.lineWidth = 6 * (1 - t) + 1;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 40 + t * 190, 0, TAU);
+        ctx.stroke();
+      }
+      for (let i = 0; i < this.casings.count; i++) {
+        const c = this.casings.entries[i], t = 1 - c.life / c.duration;
+        const x = c.x, y = c.y - 11 * Math.sin(t * Math.PI);
+        const angle = c.angle + t * 5, length = c.shell ? 4 : 2.5;
+        ctx.globalAlpha = 0.95;
+        ctx.strokeStyle = c.shell ? '#bb4034' : '#deb46a';
+        ctx.lineWidth = c.shell ? 2.4 : 1.4;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + Math.cos(angle) * length, y + Math.sin(angle) * length);
+        ctx.stroke();
+      }
+      for (let i = 0; i < this.particles.count; i++) {
+        const p = this.particles.entries[i];
+        const fade = p.life / p.duration;
+        ctx.globalAlpha = alpha * fade;
+        ctx.fillStyle = p.color;
+        const size = p.size * (0.4 + 0.6 * fade);
+        if (p.shape === 'smoke') {
+          ctx.globalAlpha *= 0.32;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size * (2.4 - fade * 1.4), 0, TAU);
+          ctx.fill();
+        } else if (p.shape === 'dust') {
+          ctx.globalAlpha *= 0.54;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size * (2.6 - fade), 0, TAU);
+          ctx.fill();
+        } else if (p.shape === 'spark' || p.shape === 'splinter') {
+          const trail = p.shape === 'spark' ? 0.045 : 0.024;
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = p.shape === 'spark' ? 1.2 : size * 0.65;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - p.vx * trail, p.y - p.vy * trail);
+          ctx.stroke();
+        } else ctx.fillRect(p.x - size / 2, p.y - size / 2, size, size);
+      }
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#1d1c18';
+      let font = '';
+      for (let i = 0; i < this.numbers.count; i++) {
+        const n = this.numbers.entries[i];
+        ctx.globalAlpha = alpha * Math.min(1, 2 * n.life / n.duration);
+        // Font assignment re-parses the string, so only set it when it changes.
+        const next = n.crit ? 'bold 19px monospace' : 'bold 13px monospace';
+        if (next !== font) ctx.font = font = next;
+        ctx.fillStyle = n.crit ? GOLD : WHITE;
+        if (n.crit) {
+          // Crits pop: a quick overshoot from 1.6x back to 1x over the first 0.12 s, with a bolder outline.
+          const age = n.duration - n.life;
+          const pop = age < 0.12 ? 1 + 0.6 * (1 - age / 0.12) : 1;
+          ctx.save();
+          try {
+            ctx.translate(n.x, n.y);
+            ctx.scale(pop, pop);
+            ctx.lineWidth = 4.5;
+            ctx.strokeStyle = '#2a1404';
+            ctx.strokeText(n.text, 0, 0);
+            ctx.fillText(n.text, 0, 0);
+          } finally {
+            ctx.restore();
+          }
+          continue;
+        }
+        ctx.strokeText(n.text, n.x, n.y);
+        ctx.fillText(n.text, n.x, n.y);
+      }
+    } finally {
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   /**

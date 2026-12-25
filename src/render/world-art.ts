@@ -250,85 +250,88 @@ function roads(ctx: Ctx, list: readonly Road[]): void {
 
 function floor(ctx: Ctx, kind: FloorKind, r: Rect, seed: number): void {
   ctx.save();
-  ctx.beginPath();
-  ctx.rect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
-  ctx.clip();
-  switch (kind) {
-    case 'wood': {
-      // Staggered oak planks with per-plank tone.
-      const plank = 18;
-      for (let y = r.y0, row = 0; y < r.y1; y += plank, row++) {
-        let x = r.x0 - hash(seed, row) * 120;
-        for (let k = 0; x < r.x1; k++) {
-          const length = 90 + hash(seed, row, k) * 90, tone = hash(row, k, seed);
-          ctx.fillStyle = tone < 0.33 ? PALETTE.woodDark : tone < 0.66 ? PALETTE.wood : '#bb875a';
-          ctx.fillRect(x, y, length - 2, plank - 2);
-          x += length;
+  try {
+    ctx.beginPath();
+    ctx.rect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+    ctx.clip();
+    switch (kind) {
+      case 'wood': {
+        // Staggered oak planks with per-plank tone.
+        const plank = 18;
+        for (let y = r.y0, row = 0; y < r.y1; y += plank, row++) {
+          let x = r.x0 - hash(seed, row) * 120;
+          for (let k = 0; x < r.x1; k++) {
+            const length = 90 + hash(seed, row, k) * 90, tone = hash(row, k, seed);
+            ctx.fillStyle = tone < 0.33 ? PALETTE.woodDark : tone < 0.66 ? PALETTE.wood : '#bb875a';
+            ctx.fillRect(x, y, length - 2, plank - 2);
+            x += length;
+          }
         }
+        grainRect(ctx, 'woodgrain', r, 0.7);
+        break;
       }
-      grainRect(ctx, 'woodgrain', r, 0.7);
-      break;
-    }
-    case 'tile': {
-      const size = 40;
-      ctx.fillStyle = PALETTE.grout;
-      ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
-      for (let y = r.y0, j = 0; y < r.y1; y += size, j++) for (let x = r.x0, i = 0; x < r.x1; x += size, i++) {
-        ctx.fillStyle = (i + j) % 2 ? PALETTE.tile : PALETTE.tileAlt;
-        ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
+      case 'tile': {
+        const size = 40;
+        ctx.fillStyle = PALETTE.grout;
+        ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+        for (let y = r.y0, j = 0; y < r.y1; y += size, j++) for (let x = r.x0, i = 0; x < r.x1; x += size, i++) {
+          ctx.fillStyle = (i + j) % 2 ? PALETTE.tile : PALETTE.tileAlt;
+          ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
+        }
+        tileBevels(ctx, r, size);
+        break;
       }
-      tileBevels(ctx, r, size);
-      break;
-    }
-    case 'concrete': {
-      ctx.fillStyle = PALETTE.concrete;
-      ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
-      ctx.strokeStyle = 'rgba(80, 78, 72, 0.35)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      for (let x = r.x0 + 140; x < r.x1; x += 140) { ctx.moveTo(x, r.y0); ctx.lineTo(x, r.y1); }
-      for (let y = r.y0 + 140; y < r.y1; y += 140) { ctx.moveTo(r.x0, y); ctx.lineTo(r.x1, y); }
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(40, 38, 34, 0.14)';
-      for (let i = 0; i < 6; i++) {
+      case 'concrete': {
+        ctx.fillStyle = PALETTE.concrete;
+        ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+        ctx.strokeStyle = 'rgba(80, 78, 72, 0.35)';
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.ellipse(r.x0 + hash(seed, i) * (r.x1 - r.x0), r.y0 + hash(i, seed) * (r.y1 - r.y0), 20 + hash(seed, i, 1) * 40, 14 + hash(seed, i, 2) * 26, 0, 0, Math.PI * 2);
-        ctx.fill();
+        for (let x = r.x0 + 140; x < r.x1; x += 140) { ctx.moveTo(x, r.y0); ctx.lineTo(x, r.y1); }
+        for (let y = r.y0 + 140; y < r.y1; y += 140) { ctx.moveTo(r.x0, y); ctx.lineTo(r.x1, y); }
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(40, 38, 34, 0.14)';
+        for (let i = 0; i < 6; i++) {
+          ctx.beginPath();
+          ctx.ellipse(r.x0 + hash(seed, i) * (r.x1 - r.x0), r.y0 + hash(i, seed) * (r.y1 - r.y0), 20 + hash(seed, i, 1) * 40, 14 + hash(seed, i, 2) * 26, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        grainRect(ctx, 'slab', r, 0.85);
+        break;
       }
-      grainRect(ctx, 'slab', r, 0.85);
-      break;
-    }
-    case 'carpet': {
-      ctx.fillStyle = hash(seed) < 0.5 ? PALETTE.carpet : PALETTE.carpetAlt;
-      ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
-      for (let y = r.y0; y < r.y1; y += 8) ctx.fillRect(r.x0, y, r.x1 - r.x0, 3);
-      break;
-    }
-    case 'sterile': {
-      const size = 40;
-      ctx.fillStyle = '#9db8b4';
-      ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
-      for (let y = r.y0, j = 0; y < r.y1; y += size, j++) for (let x = r.x0, i = 0; x < r.x1; x += size, i++) {
-        ctx.fillStyle = (i + j) % 2 ? '#d7e7e4' : '#c6dbd7';
-        ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
+      case 'carpet': {
+        ctx.fillStyle = hash(seed) < 0.5 ? PALETTE.carpet : PALETTE.carpetAlt;
+        ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+        for (let y = r.y0; y < r.y1; y += 8) ctx.fillRect(r.x0, y, r.x1 - r.x0, 3);
+        break;
       }
-      tileBevels(ctx, r, size);
-      break;
-    }
-    case 'slate': {
-      const size = 44;
-      ctx.fillStyle = '#68737d';
-      ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
-      for (let y = r.y0, j = 0; y < r.y1; y += size, j++) for (let x = r.x0, i = 0; x < r.x1; x += size, i++) {
-        ctx.fillStyle = (i + j) % 2 ? '#98a4af' : '#8894a0';
-        ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
+      case 'sterile': {
+        const size = 40;
+        ctx.fillStyle = '#9db8b4';
+        ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+        for (let y = r.y0, j = 0; y < r.y1; y += size, j++) for (let x = r.x0, i = 0; x < r.x1; x += size, i++) {
+          ctx.fillStyle = (i + j) % 2 ? '#d7e7e4' : '#c6dbd7';
+          ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
+        }
+        tileBevels(ctx, r, size);
+        break;
       }
-      tileBevels(ctx, r, size);
-      break;
+      case 'slate': {
+        const size = 44;
+        ctx.fillStyle = '#68737d';
+        ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+        for (let y = r.y0, j = 0; y < r.y1; y += size, j++) for (let x = r.x0, i = 0; x < r.x1; x += size, i++) {
+          ctx.fillStyle = (i + j) % 2 ? '#98a4af' : '#8894a0';
+          ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
+        }
+        tileBevels(ctx, r, size);
+        break;
+      }
     }
+  } finally {
+    ctx.restore();
   }
-  ctx.restore();
 }
 
 function roundRect(ctx: Ctx, r: Rect, radius: number): void {
@@ -440,23 +443,26 @@ function decorPiece(ctx: Ctx, d: Decor): void {
     }
     case 'caution': {
       ctx.save();
-      ctx.beginPath();
-      ctx.rect(r.x0, r.y0, w, h);
-      ctx.clip();
-      ctx.fillStyle = 'rgba(218, 168, 44, 0.62)';
-      ctx.fillRect(r.x0, r.y0, w, h);
-      ctx.fillStyle = 'rgba(34, 36, 38, 0.65)';
-      const span = Math.max(w, h) + Math.min(w, h);
-      for (let t = -Math.min(w, h); t < span; t += 28) {
+      try {
         ctx.beginPath();
-        ctx.moveTo(r.x0 + t, r.y0);
-        ctx.lineTo(r.x0 + t + 14, r.y0);
-        ctx.lineTo(r.x0 + t + 14 - h, r.y1);
-        ctx.lineTo(r.x0 + t - h, r.y1);
-        ctx.closePath();
-        ctx.fill();
+        ctx.rect(r.x0, r.y0, w, h);
+        ctx.clip();
+        ctx.fillStyle = 'rgba(218, 168, 44, 0.62)';
+        ctx.fillRect(r.x0, r.y0, w, h);
+        ctx.fillStyle = 'rgba(34, 36, 38, 0.65)';
+        const span = Math.max(w, h) + Math.min(w, h);
+        for (let t = -Math.min(w, h); t < span; t += 28) {
+          ctx.beginPath();
+          ctx.moveTo(r.x0 + t, r.y0);
+          ctx.lineTo(r.x0 + t + 14, r.y0);
+          ctx.lineTo(r.x0 + t + 14 - h, r.y1);
+          ctx.lineTo(r.x0 + t - h, r.y1);
+          ctx.closePath();
+          ctx.fill();
+        }
+      } finally {
+        ctx.restore();
       }
-      ctx.restore();
       return;
     }
   }

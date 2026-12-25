@@ -5,9 +5,16 @@ import { assetFiles } from '../src/render/assets';
 const runURL = './?testWaveDuration=3';
 const saveKey = 'gridbreak_save_v1';
 
+interface TrailProbe {
+  camera: DOMMatrix;
+  player: DOMPoint;
+  origin?: { position: DOMPoint; pixels: ImageData };
+}
+
 declare global {
   interface Window {
     __drawnPlayerX?: number;
+    __gridbreakTrailProbe?: TrailProbe;
     __gridbreakFrameWork?: number[];
     __gridbreakDuskFrames?: number;
     __gridbreakFlareChevronX?: number;
@@ -17,8 +24,8 @@ declare global {
 
 // Observe the actual player outline draw in arena coordinates. Using screen pixels
 // alone would miss movement while the camera tracks the player. No image capture.
-async function observePlayer(page: Page) {
-  await page.addInitScript(() => {
+async function observePlayer(page: Page, trackTrail = false) {
+  await page.addInitScript(trackTrail => {
     const proto = CanvasRenderingContext2D.prototype;
     const fillRect = proto.fillRect;
     const drawImage = proto.drawImage;
@@ -41,13 +48,20 @@ async function observePlayer(page: Page) {
     } as typeof proto.drawImage;
     proto.stroke = function (path?: Path2D) {
       const arena = arenaTransforms.get(this);
-      if (arena && this.strokeStyle === '#73eaff') {
-        window.__drawnPlayerX = arena.inverse().multiply(this.getTransform()).e;
+      if (arena && this.strokeStyle === '#73eaff' && this.lineWidth === 2) {
+        const position = arena.inverse().multiply(this.getTransform());
+        window.__drawnPlayerX = position.e;
+        if (trackTrail) {
+          const player = new DOMPoint(position.e, position.f);
+          const probe = window.__gridbreakTrailProbe ??= { camera: arena, player };
+          probe.camera = arena;
+          probe.player = player;
+        }
       }
       if (path === undefined) Reflect.apply(stroke, this, []);
       else stroke.call(this, path);
     };
-  });
+  }, trackTrail);
 }
 
 async function observeDusk(page: Page, trackFlare = false) {
@@ -649,6 +663,99 @@ test('announces Toxic from the Armory and draws acid rings after Dusk darkness',
   console.info(`Toxic Dusk frame work: worst ${worst.toFixed(1)} ms over 45 frames`);
   expect(worst).toBeLessThan(16);
 });
+
+for (const dpr of [2, 3]) {
+  test.describe(`tablet at DPR ${dpr}`, () => {
+    test.use({ viewport: { width: 1024, height: 768 }, deviceScaleFactor: dpr });
+
+    test('repaints the floor behind the moving player during Toxic Dusk', async ({ page, isMobile }) => {
+      test.skip(isMobile, 'The desktop project uses the tablet viewport and DPR for this test');
+      await observePlayer(page, true);
+      await page.goto('./?seed=TOXIC11&testWaveDuration=8');
+      await page.getByRole('button', { name: 'Play', exact: true }).click();
+      await page.evaluate(() => window.__gridbreakEnd!('victory'));
+      await page.getByRole('button', { name: 'Continue Endless' }).click();
+      await page.getByRole('button', { name: 'Start Wave 11' }).click();
+      await expect(page.locator('[data-hud="sector"]')).toContainText('Toxic sector');
+      await expect(page.locator('[data-hud="banner"]')).toContainText('DUSK');
+
+      const arena = page.locator('#arena');
+      const startX = await arena.evaluate(element => {
+        const canvas = element as HTMLCanvasElement;
+        const probe = window.__gridbreakTrailProbe!;
+        const at = probe.camera.transformPoint(probe.player);
+        probe.origin = {
+          position: probe.player,
+          pixels: canvas.getContext('2d')!.getImageData(Math.round(at.x) - 1, Math.round(at.y) - 1, 3, 3),
+        };
+        return probe.player.x;
+      });
+      await page.keyboard.down('KeyD');
+      try {
+        await expect.poll(() => drawnX(page)).toBeGreaterThan(startX + 65);
+      } finally {
+        await page.keyboard.up('KeyD');
+      }
+
+      const result = await arena.evaluate(async element => {
+        const canvas = element as HTMLCanvasElement;
+        const ctx = canvas.getContext('2d')!;
+        // Wait for the final movement tick, then project the old world point through the new camera.
+        await new Promise(requestAnimationFrame);
+        const probe = window.__gridbreakTrailProbe!;
+        const { position, pixels } = probe.origin!;
+        const at = probe.camera.transformPoint(position);
+        const x = Math.round(at.x) - 1, y = Math.round(at.y) - 1;
+        const floor = ctx.getImageData(x, y, 3, 3).data;
+        // Reintroduce the old sprite pixels and simulate state left by an earlier compositing pass.
+        // The next frame must discard both the stale bitmap and the stale drawing state.
+        ctx.putImageData(pixels, x, y);
+        ctx.setTransform(2, 0, 0, 2, 10, 12);
+        ctx.globalAlpha = 0.25;
+        ctx.globalCompositeOperation = 'destination-out';
+        let reset = false;
+        const clear = ctx.clearRect;
+        ctx.clearRect = function (left, top, width, height) {
+          reset = this.getTransform().isIdentity && this.globalAlpha === 1
+            && this.globalCompositeOperation === 'source-over'
+            && left === 0 && top === 0 && width === canvas.width && height === canvas.height;
+          clear.call(this, left, top, width, height);
+        };
+        try {
+          await new Promise(requestAnimationFrame);
+        } finally {
+          ctx.clearRect = clear;
+        }
+        const repainted = ctx.getImageData(x, y, 3, 3).data;
+        const difference = (a: Uint8ClampedArray, b: Uint8ClampedArray) =>
+          Math.max(...a.map((value, i) => Math.abs(value - b[i])));
+        const { width, height } = canvas.getBoundingClientRect();
+        return {
+          dpr: devicePixelRatio,
+          backing: [canvas.width, canvas.height],
+          expectedBacking: [Math.round(width * devicePixelRatio), Math.round(height * devicePixelRatio)],
+          reset,
+          oldSpriteDifference: difference(pixels.data, floor),
+          residual: difference(repainted, floor),
+          opaque: repainted.every((value, i) => i % 4 !== 3 || value === 255),
+        };
+      });
+      expect(result.dpr).toBe(dpr);
+      expect(result.backing).toEqual(result.expectedBacking);
+      expect(result.oldSpriteDifference).toBeGreaterThan(15);
+      expect(result.reset).toBe(true);
+      expect(result.opaque).toBe(true);
+      // A small color delta is expected while the Toxic tint continues its transition.
+      expect(result.residual).toBeLessThanOrEqual(8);
+
+      await page.setViewportSize({ width: 1001, height: 751 });
+      await expect.poll(() => arena.evaluate(element => {
+        const canvas = element as HTMLCanvasElement;
+        return [canvas.width, canvas.height];
+      })).toEqual([1001 * dpr, 751 * dpr]);
+    });
+  });
+}
 
 for (const scenario of ['dusk', 'fog', 'heavy_rain', 'artillery'] as const) {
   test(`renders the ${scenario} scenario with fire FX inside the frame budget`, async ({ page, isMobile }) => {
