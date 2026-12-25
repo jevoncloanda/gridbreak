@@ -569,3 +569,11 @@ Wave 1's 13-second timer came from the campaign formula `13 + i * 1.5` in `src/e
 - TypeScript, all **177 Vitest tests**, and the production build passed. The 50-run check recorded **22/50** wins, average Wave **9.98**, and **50/50** past Wave 3. Late-shop surplus was **2/199** Standard and **10/199** Hardcore. The build contains **43 files totaling 411,843 bytes** (402.2 KiB).
 - The DPR 2 regression failed on the pulled baseline with a 142-level channel difference from the expected floor. The fixed build passed at both DPRs, with a tolerance of eight levels for the changing biome tint.
 - Playwright's bundled Chromium was unavailable. System Chromium passed **37 checks** with **3 intentional skips** using two workers. Peak measured frame work was **8.3 ms** overall and **4.2 ms** in Toxic Dusk.
+
+### Service worker cache bump and lighting buffer clear
+
+- `public/sw.js` had stayed on `gridbreak-shell-v1` across recent deploys, so installed Home Screen PWAs did not trigger a service worker update or evict pre-fix bundles. Bumped the cache name to `gridbreak-shell-v2`, forced fresh network fetches (`cache: 'reload'`) when pre-caching the shell on `install`, and forced `cache: 'no-cache'` on navigation requests (`./`, `./index.html`, and `mode === 'navigate'`) while preserving offline fallback.
+- `src/render/lighting.ts` now resets the Dusk and Fog offscreen buffers with `source-over` + `clearRect` before filling the ambient tint instead of relying on `globalCompositeOperation = 'copy'`, keeping `destination-out` confined to the private mask buffer.
+- `e2e/smoke.spec.ts` checks that only `gridbreak-shell-v2` is active in the Cache API before testing offline reloads.
+- Verification: `npx tsc --noEmit`, **177/177 Vitest tests** across 20 files, `npm run build`, and **37 passed / 3 skipped Playwright checks** passed. 50-run Standard balance remained **22/50 wins**, average Wave **9.98**, **50/50** past Wave 3; late-shop surplus remained **2/199 (1.0%)** Standard and **10/199 (5.0%)** Hardcore. Peak measured JS frame work was **4.9 ms** overall (**2.1 ms** in Toxic Dusk).
+- **dist/:** **43 files totaling 412,283 bytes** (402.6 KiB), with a 241.24 kB JS bundle (84.08 kB gzip) and a 37.26 kB CSS bundle (8.46 kB gzip). `public/assets/pack/` and `wrangler.jsonc` are unchanged.
