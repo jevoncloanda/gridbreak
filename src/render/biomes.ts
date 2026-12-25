@@ -45,18 +45,21 @@ export function drawBiomeAtmosphere(ctx: Context, state: GameState, view: Rect, 
   if (!opacity && !current.grid.opacity && !current.ambient.count) return 0;
 
   ctx.save();
-  ctx.globalAlpha = opacity;
-  const tint = tintColors.get(biome.previous)!.get(biome.id)!;
-  ctx.fillStyle = tint[Math.round(blend * TINT_STEPS)];
-  ctx.fillRect(view.x0, view.y0, view.x1 - view.x0, view.y1 - view.y0);
+  try {
+    ctx.globalAlpha = opacity;
+    const tint = tintColors.get(biome.previous)!.get(biome.id)!;
+    ctx.fillStyle = tint[Math.round(blend * TINT_STEPS)];
+    ctx.fillRect(view.x0, view.y0, view.x1 - view.x0, view.y1 - view.y0);
 
-  if (biome.id !== biome.previous && blend < 1) {
-    drawGrid(ctx, previous.grid, view, 1 - blend);
-    drawAmbient(ctx, previous.ambient, view, time, worldSeed, 1 - blend);
+    if (biome.id !== biome.previous && blend < 1) {
+      drawGrid(ctx, previous.grid, view, 1 - blend);
+      drawAmbient(ctx, previous.ambient, view, time, worldSeed, 1 - blend);
+    }
+    drawGrid(ctx, current.grid, view, blend);
+    drawAmbient(ctx, current.ambient, view, time, worldSeed, blend);
+  } finally {
+    ctx.restore();
   }
-  drawGrid(ctx, current.grid, view, blend);
-  drawAmbient(ctx, current.ambient, view, time, worldSeed, blend);
-  ctx.restore();
   return opacity;
 }
 
@@ -134,53 +137,56 @@ export function drawHazardTiles(
   const intensity = 0.5 + 0.5 * Math.cos(progress * TAU * HAZARD_MARKER.pulseCycles);
   const color = warning ? config.warningColor : config.activeColor;
   ctx.save();
-  for (const { x0, y0, x1, y1 } of pulse.tiles) {
-    if (x1 < view.x0 || y1 < view.y0 || x0 > view.x1 || y0 > view.y1) continue;
-    const width = x1 - x0;
-    const height = y1 - y0;
-    const centerX = x0 + width / 2;
-    const centerY = y0 + height / 2;
-    const poolRadius = config.kind === 'acid' ? width * config.radiusScale : 0;
-    ctx.beginPath();
-    if (poolRadius) {
-      ctx.arc(centerX, centerY, poolRadius, 0, TAU);
-    } else {
-      ctx.rect(x0, y0, width, height);
+  try {
+    for (const { x0, y0, x1, y1 } of pulse.tiles) {
+      if (x1 < view.x0 || y1 < view.y0 || x0 > view.x1 || y0 > view.y1) continue;
+      const width = x1 - x0;
+      const height = y1 - y0;
+      const centerX = x0 + width / 2;
+      const centerY = y0 + height / 2;
+      const poolRadius = config.kind === 'acid' ? width * config.radiusScale : 0;
+      ctx.beginPath();
+      if (poolRadius) {
+        ctx.arc(centerX, centerY, poolRadius, 0, TAU);
+      } else {
+        ctx.rect(x0, y0, width, height);
+      }
+
+      if (layer !== 'marker') {
+        ctx.fillStyle = color;
+        ctx.globalAlpha = warning ? HAZARD_MARKER.warningOpacity : HAZARD_MARKER.activeOpacity;
+        ctx.fill();
+      }
+      if (layer === 'ground') continue;
+
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = HAZARD_MARKER.outline;
+      ctx.lineWidth = HAZARD_MARKER.backingWidth;
+      ctx.stroke();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = HAZARD_MARKER.rimWidth;
+      ctx.globalAlpha = warning ? 0.62 + intensity * 0.38 : 0.9;
+      ctx.setLineDash(warning ? WARNING_DASH : NO_DASH);
+      ctx.stroke();
+      if (!warning) continue;
+
+      ctx.setLineDash(NO_DASH);
+      const countdownRadius = poolRadius
+        ? poolRadius * 0.62
+        : width * HAZARD_MARKER.tileCountdownRadius;
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, countdownRadius, 0, TAU);
+      ctx.globalAlpha = 0.92;
+      ctx.lineWidth = HAZARD_MARKER.backingWidth;
+      ctx.strokeStyle = HAZARD_MARKER.outline;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, countdownRadius, -Math.PI / 2, -Math.PI / 2 + progress * TAU);
+      ctx.lineWidth = HAZARD_MARKER.rimWidth + 1;
+      ctx.strokeStyle = color;
+      ctx.stroke();
     }
-
-    if (layer !== 'marker') {
-      ctx.fillStyle = color;
-      ctx.globalAlpha = warning ? HAZARD_MARKER.warningOpacity : HAZARD_MARKER.activeOpacity;
-      ctx.fill();
-    }
-    if (layer === 'ground') continue;
-
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = HAZARD_MARKER.outline;
-    ctx.lineWidth = HAZARD_MARKER.backingWidth;
-    ctx.stroke();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = HAZARD_MARKER.rimWidth;
-    ctx.globalAlpha = warning ? 0.62 + intensity * 0.38 : 0.9;
-    ctx.setLineDash(warning ? WARNING_DASH : NO_DASH);
-    ctx.stroke();
-    if (!warning) continue;
-
-    ctx.setLineDash(NO_DASH);
-    const countdownRadius = poolRadius
-      ? poolRadius * 0.62
-      : width * HAZARD_MARKER.tileCountdownRadius;
-    ctx.beginPath();
-    ctx.arc(centerX, centerY, countdownRadius, 0, TAU);
-    ctx.globalAlpha = 0.92;
-    ctx.lineWidth = HAZARD_MARKER.backingWidth;
-    ctx.strokeStyle = HAZARD_MARKER.outline;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(centerX, centerY, countdownRadius, -Math.PI / 2, -Math.PI / 2 + progress * TAU);
-    ctx.lineWidth = HAZARD_MARKER.rimWidth + 1;
-    ctx.strokeStyle = color;
-    ctx.stroke();
+  } finally {
+    ctx.restore();
   }
-  ctx.restore();
 }
