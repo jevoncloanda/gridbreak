@@ -784,7 +784,9 @@ test('reloads the production game offline with decoded sprites', async ({ page, 
   await expect.poll(() => page.evaluate(async () => {
     const registration = await navigator.serviceWorker.getRegistration();
     if (registration?.active?.state !== 'activated') return 0;
-    const cache = await caches.open('gridbreak-shell-v1');
+    const names = (await caches.keys()).filter(name => name.startsWith('gridbreak-shell-'));
+    if (names.length !== 1 || names[0] !== 'gridbreak-shell-v2') return 0;
+    const cache = await caches.open(names[0]);
     return (await cache.keys()).filter(request => request.url.includes('/assets/pack/')).length;
   })).toBe(count);
   await context.setOffline(true);

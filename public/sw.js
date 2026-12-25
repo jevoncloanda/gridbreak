@@ -1,12 +1,12 @@
 const PREFIX = 'gridbreak-shell-';
-const CACHE = PREFIX + 'v1';
+const CACHE = PREFIX + 'v2';
 const INDEX = './index.html';
 const SHELL = ['./', INDEX, './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
-    await cache.addAll(SHELL);
+    await cache.addAll(SHELL.map(url => new Request(url, { cache: 'reload' })));
     // Seed Vite's current entry points so the shell can boot offline after the first visit.
     const html = await (await cache.match(INDEX)).text();
     const entries = Array.from(html.matchAll(/(?:src|href)="(\.\/assets\/[^"]+\.(?:js|css))"/g), match => match[1]);
@@ -50,8 +50,10 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET' || !inScope(url)) return;
   for (const key of url.searchParams.keys()) if (key.startsWith('test')) return;
   const cache = caches.open(CACHE);
-  const navigation = request.mode === 'navigate' || url.pathname === new URL(INDEX, self.registration.scope).pathname;
-  const update = fetch(request).then(async response => {
+  const scopePath = new URL('./', self.registration.scope).pathname;
+  const indexPath = new URL(INDEX, self.registration.scope).pathname;
+  const navigation = request.mode === 'navigate' || url.pathname === scopePath || url.pathname === indexPath;
+  const update = fetch(navigation ? new Request(request.url, { cache: 'no-cache' }) : request).then(async response => {
     if (response.ok) {
       try { await (await cache).put(navigation ? INDEX : request, response.clone()); } catch { /* Cache may be full. */ }
     }

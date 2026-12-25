@@ -53,7 +53,8 @@ abstract class Layer {
     const sx = bufferWidth / w, sy = bufferHeight / h;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalAlpha = 1;
-    g.globalCompositeOperation = 'copy';
+    g.globalCompositeOperation = 'source-over';
+    g.clearRect(0, 0, bufferWidth, bufferHeight);
     g.fillStyle = fill;
     g.fillRect(0, 0, bufferWidth, bufferHeight);
     g.globalCompositeOperation = 'destination-out';
